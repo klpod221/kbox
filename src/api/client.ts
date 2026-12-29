@@ -46,6 +46,8 @@ export interface Account {
   smtp_port: number;
   smtp_tls: boolean;
   signature: string;
+  oauth_app_id: string | null;
+  password_id: string | null;
   created_at_unix: number;
 }
 
@@ -60,14 +62,18 @@ export interface AddImapAccountInput {
   smtp_port: number;
   smtp_tls: boolean;
   password: string;
+  password_id?: string | null;
+  save_password_as?: string | null;
 }
 
 export interface StartOAuthAccountInput {
   email: string;
   display_name: string;
   provider: OAuthProvider;
+  oauth_app_id?: string | null;
   client_id: string;
   client_secret?: string;
+  save_app_name?: string | null;
 }
 
 export interface SyncReport {
@@ -139,6 +145,7 @@ export interface SearchQuery {
 
 export interface AppSettings {
   theme: "dark" | "light";
+  accent_hex: string;
   sync_interval_secs: number;
   remote_images_policy: "block" | "allow";
   close_to_tray: boolean;
@@ -147,6 +154,52 @@ export interface AppSettings {
   gmail_client_secret: string;
   outlook_client_id: string;
   outlook_client_secret: string;
+}
+
+export type VaultBackend = "os_keychain" | "local_keyfile";
+
+export interface VaultStatus {
+  backend: VaultBackend;
+  oauth_app_count: number;
+  saved_password_count: number;
+  account_secret_count: number;
+}
+
+export interface OAuthAppMeta {
+  id: string;
+  name: string;
+  provider: OAuthProvider;
+  client_id: string;
+  has_secret: boolean;
+  usage_count: number;
+  created_at_unix: number;
+  updated_at_unix: number;
+}
+
+export interface SaveOAuthAppInput {
+  id?: string | null;
+  name: string;
+  provider: OAuthProvider;
+  client_id: string;
+  client_secret?: string | null;
+}
+
+export interface SavedPasswordMeta {
+  id: string;
+  name: string;
+  username_hint: string;
+  provider: AccountProvider;
+  usage_count: number;
+  created_at_unix: number;
+  updated_at_unix: number;
+}
+
+export interface SavePasswordInput {
+  id?: string | null;
+  name: string;
+  username_hint: string;
+  provider: AccountProvider;
+  password?: string | null;
 }
 
 export interface UpdateInfo {

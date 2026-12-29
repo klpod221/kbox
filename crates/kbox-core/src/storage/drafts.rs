@@ -106,6 +106,8 @@ mod tests {
                 smtp_port: 465,
                 smtp_tls: true,
                 signature: String::new(),
+                oauth_app_id: None,
+                password_id: None,
                 created_at_unix: 10,
             })
             .unwrap();

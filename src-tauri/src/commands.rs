@@ -3,5 +3,6 @@
 
 pub mod accounts;
 pub mod compose;
+pub mod credentials;
 pub mod mail;
 pub mod settings;

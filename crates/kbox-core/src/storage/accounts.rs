@@ -14,8 +14,8 @@ impl MailStore {
                 id, email, display_name, provider, auth_kind,
                 imap_host, imap_port, imap_tls,
                 smtp_host, smtp_port, smtp_tls,
-                signature, created_at_unix
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                signature, oauth_app_id, password_id, created_at_unix
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
             ON CONFLICT(id) DO UPDATE SET
                 email = excluded.email,
                 display_name = excluded.display_name,
@@ -27,7 +27,9 @@ impl MailStore {
                 smtp_host = excluded.smtp_host,
                 smtp_port = excluded.smtp_port,
                 smtp_tls = excluded.smtp_tls,
-                signature = excluded.signature",
+                signature = excluded.signature,
+                oauth_app_id = excluded.oauth_app_id,
+                password_id = excluded.password_id",
             params![
                 account.id,
                 account.email,
@@ -41,6 +43,8 @@ impl MailStore {
                 account.smtp_port,
                 account.smtp_tls as i32,
                 account.signature,
+                account.oauth_app_id,
+                account.password_id,
                 account.created_at_unix,
             ],
         )?;
@@ -52,7 +56,7 @@ impl MailStore {
             "SELECT id, email, display_name, provider, auth_kind,
                     imap_host, imap_port, imap_tls,
                     smtp_host, smtp_port, smtp_tls,
-                    signature, created_at_unix
+                    signature, oauth_app_id, password_id, created_at_unix
              FROM accounts
              ORDER BY created_at_unix ASC, email ASC",
         )?;
@@ -72,7 +76,9 @@ impl MailStore {
                 smtp_port: row.get(9)?,
                 smtp_tls: row.get::<_, i32>(10)? != 0,
                 signature: row.get(11)?,
-                created_at_unix: row.get(12)?,
+                oauth_app_id: row.get(12)?,
+                password_id: row.get(13)?,
+                created_at_unix: row.get(14)?,
             })
         })?;
         let mut accounts = Vec::new();
@@ -92,6 +98,19 @@ impl MailStore {
         self.conn().execute(
             "UPDATE accounts SET signature = ?1 WHERE id = ?2",
             params![signature, account_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_account_credential_link(
+        &self,
+        account_id: &str,
+        oauth_app_id: Option<&str>,
+        password_id: Option<&str>,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE accounts SET oauth_app_id = ?1, password_id = ?2 WHERE id = ?3",
+            params![oauth_app_id, password_id, account_id],
         )?;
         Ok(())
     }

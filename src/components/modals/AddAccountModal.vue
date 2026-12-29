@@ -7,6 +7,7 @@ import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-vue-next";
 import { testAccountConnection } from "../../api/accounts";
 import type { OAuthProvider, ProviderPreset } from "../../api/client";
 import { useAccountsStore } from "../../stores/accounts";
+import { useCredentialsStore } from "../../stores/credentials";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
 import KButton from "../ui/KButton.vue";
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>();
 
 const accountsStore = useAccountsStore();
+const credentialsStore = useCredentialsStore();
 const mailStore = useMailStore();
 const uiStore = useUiStore();
 
@@ -30,10 +32,18 @@ const authMode = ref<"oauth2" | "password">("oauth2");
 
 const email = ref("");
 const displayName = ref("");
-const password = ref("");
+
+// OAuth picker state
+const selectedOAuthAppId = ref("__new__");
+const newOAuthAppName = ref("");
 const clientId = ref("");
 const clientSecret = ref("");
 const showClientSecret = ref(false);
+
+// Password picker state
+const selectedPasswordId = ref("__new__");
+const password = ref("");
+const savePasswordToCreds = ref(true);
 
 const imapHost = ref("imap.gmail.com");
 const imapPort = ref("993");
@@ -52,6 +62,20 @@ const oauthProvider = computed<OAuthProvider | null>(() => {
   return null;
 });
 
+const matchingOAuthApps = computed(() => {
+  const p = oauthProvider.value;
+  if (!p) return [];
+  return credentialsStore.oauthApps.filter((a) => a.provider === p);
+});
+
+const matchingPasswords = computed(() => {
+  const p = selectedProvider.value?.provider;
+  if (!p) return credentialsStore.savedPasswords;
+  return credentialsStore.savedPasswords.filter(
+    (item) => item.provider === p || item.provider === "custom",
+  );
+});
+
 watch(
   () => props.open,
   async (isOpen) => {
@@ -59,6 +83,10 @@ watch(
     email.value = "";
     displayName.value = "";
     password.value = "";
+    clientId.value = "";
+    clientSecret.value = "";
+    newOAuthAppName.value = "";
+    savePasswordToCreds.value = true;
     errorMsg.value = "";
     statusMsg.value = "";
     busy.value = false;
@@ -67,6 +95,8 @@ watch(
     if (accountsStore.presets.length === 0) {
       await accountsStore.loadPresets();
     }
+    await credentialsStore.loadAll();
+
     const target = selectedProvider.value ?? accountsStore.presets[0];
     if (target) {
       selectPreset(target);
@@ -87,19 +117,23 @@ function selectPreset(preset: ProviderPreset) {
 
   if (preset.supports_oauth2) {
     authMode.value = "oauth2";
-    if (preset.provider === "gmail") {
-      clientId.value = uiStore.gmailClientId;
-      clientSecret.value = uiStore.gmailClientSecret;
-    } else {
-      clientId.value = uiStore.outlookClientId;
-      clientSecret.value = uiStore.outlookClientSecret;
-    }
+    const firstApp = credentialsStore.oauthApps.find(
+      (a) => a.provider === preset.provider,
+    );
+    selectedOAuthAppId.value = firstApp ? firstApp.id : "__new__";
+    newOAuthAppName.value = preset.provider === "gmail" ? "Gmail OAuth App" : "Outlook OAuth App";
   } else {
     authMode.value = "password";
   }
+
+  const firstPw = credentialsStore.savedPasswords.find(
+    (p) => p.provider === preset.provider,
+  );
+  selectedPasswordId.value = firstPw ? firstPw.id : "__new__";
 }
 
 function buildImapInput() {
+  const usingSaved = selectedPasswordId.value !== "__new__";
   return {
     email: email.value.trim(),
     display_name: displayName.value.trim(),
@@ -110,7 +144,12 @@ function buildImapInput() {
     smtp_host: smtpHost.value.trim(),
     smtp_port: Number(smtpPort.value) || 465,
     smtp_tls: smtpTls.value,
-    password: password.value,
+    password: usingSaved ? "" : password.value,
+    password_id: usingSaved ? selectedPasswordId.value : null,
+    save_password_as:
+      !usingSaved && savePasswordToCreds.value
+        ? email.value.trim() || "App Password"
+        : null,
   };
 }
 
@@ -131,13 +170,15 @@ async function onTestConnection() {
 async function onSubmitImap() {
   errorMsg.value = "";
   statusMsg.value = "";
-  if (!email.value.trim() || !password.value) {
+  const usingSaved = selectedPasswordId.value !== "__new__";
+  if (!email.value.trim() || (!usingSaved && !password.value)) {
     errorMsg.value = "Email and password/app password are required.";
     return;
   }
   busy.value = true;
   try {
     await accountsStore.addImapAccount(buildImapInput());
+    await credentialsStore.loadAll();
     busy.value = false;
     emit("update:open", false);
     void accountsStore.syncActiveAccount().then(() => mailStore.loadMessages());
@@ -152,10 +193,17 @@ async function onSubmitOAuth() {
   statusMsg.value = "";
   const provider = oauthProvider.value;
   if (!provider) return;
-  if (!email.value.trim() || !clientId.value.trim()) {
-    errorMsg.value = "Email and OAuth Client ID are required.";
+
+  const usingSaved = selectedOAuthAppId.value !== "__new__";
+  if (!email.value.trim()) {
+    errorMsg.value = "Email address is required.";
     return;
   }
+  if (!usingSaved && !clientId.value.trim()) {
+    errorMsg.value = "OAuth Client ID is required.";
+    return;
+  }
+
   busy.value = true;
   statusMsg.value = "Waiting for browser authorization...";
   try {
@@ -163,10 +211,16 @@ async function onSubmitOAuth() {
       email: email.value.trim(),
       display_name: displayName.value.trim(),
       provider,
-      client_id: clientId.value.trim(),
-      client_secret: clientSecret.value.trim() || undefined,
+      oauth_app_id: usingSaved ? selectedOAuthAppId.value : null,
+      client_id: usingSaved ? "" : clientId.value.trim(),
+      client_secret: usingSaved ? undefined : clientSecret.value.trim() || undefined,
+      save_app_name: usingSaved
+        ? null
+        : newOAuthAppName.value.trim() ||
+          (provider === "gmail" ? "Gmail OAuth App" : "Outlook OAuth App"),
     });
     await uiStore.loadSettings();
+    await credentialsStore.loadAll();
     busy.value = false;
     emit("update:open", false);
     void accountsStore.syncActiveAccount().then(() => mailStore.loadMessages());
@@ -251,45 +305,87 @@ async function onSubmitOAuth() {
       </div>
 
       <template v-if="authMode === 'oauth2' && selectedProvider?.supports_oauth2">
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] text-[var(--k-text-muted)]">
-            OAuth2 Client ID ({{ selectedProvider.label }})
-          </label>
-          <KInput
-            v-model="clientId"
-            placeholder="Paste your Desktop / Public OAuth2 Client ID"
-          />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] text-[var(--k-text-muted)]">
-            {{ selectedProvider.provider === "gmail" ? "Client Secret" : "Client Secret (optional)" }}
-          </label>
-          <KInput
-            v-model="clientSecret"
-            :type="showClientSecret ? 'text' : 'password'"
-            :placeholder="selectedProvider.provider === 'gmail' ? 'Required for Google OAuth2' : 'Optional'"
+        <div v-if="matchingOAuthApps.length > 0" class="flex flex-col gap-1">
+          <label class="text-[12px] text-[var(--k-text-muted)]">OAuth2 App</label>
+          <select
+            v-model="selectedOAuthAppId"
+            class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[13px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
           >
-            <template #suffix>
-              <button
-                type="button"
-                class="cursor-pointer text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)]"
-                @click="showClientSecret = !showClientSecret"
-              >
-                <EyeOff v-if="showClientSecret" class="w-3.5 h-3.5" />
-                <Eye v-else class="w-3.5 h-3.5" />
-              </button>
-            </template>
-          </KInput>
+            <option v-for="app in matchingOAuthApps" :key="app.id" :value="app.id">
+              {{ app.name }}
+            </option>
+            <option value="__new__">+ New OAuth2 App</option>
+          </select>
         </div>
+
+        <template v-if="selectedOAuthAppId === '__new__'">
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] text-[var(--k-text-muted)]">App Name (saved for reuse)</label>
+            <KInput v-model="newOAuthAppName" placeholder="e.g. Personal Gmail App" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] text-[var(--k-text-muted)]">
+              OAuth2 Client ID ({{ selectedProvider.label }})
+            </label>
+            <KInput
+              v-model="clientId"
+              placeholder="Paste your Desktop / Public OAuth2 Client ID"
+            />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] text-[var(--k-text-muted)]">
+              {{ selectedProvider.provider === "gmail" ? "Client Secret" : "Client Secret (optional)" }}
+            </label>
+            <KInput
+              v-model="clientSecret"
+              :type="showClientSecret ? 'text' : 'password'"
+              :placeholder="selectedProvider.provider === 'gmail' ? 'Required for Google OAuth2' : 'Optional'"
+            >
+              <template #suffix>
+                <button
+                  type="button"
+                  class="cursor-pointer text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)]"
+                  @click="showClientSecret = !showClientSecret"
+                >
+                  <EyeOff v-if="showClientSecret" class="w-3.5 h-3.5" />
+                  <Eye v-else class="w-3.5 h-3.5" />
+                </button>
+              </template>
+            </KInput>
+          </div>
+        </template>
       </template>
 
       <template v-else>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] text-[var(--k-text-muted)]">
-            Password / App Password
-          </label>
-          <KInput v-model="password" type="password" placeholder="••••••••••••" />
+        <div v-if="matchingPasswords.length > 0" class="flex flex-col gap-1">
+          <label class="text-[12px] text-[var(--k-text-muted)]">App Password</label>
+          <select
+            v-model="selectedPasswordId"
+            class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[13px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
+          >
+            <option v-for="pw in matchingPasswords" :key="pw.id" :value="pw.id">
+              {{ pw.name }} {{ pw.username_hint ? `(${pw.username_hint})` : "" }}
+            </option>
+            <option value="__new__">+ Enter new password</option>
+          </select>
         </div>
+
+        <template v-if="selectedPasswordId === '__new__'">
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] text-[var(--k-text-muted)]">
+              Password / App Password
+            </label>
+            <KInput v-model="password" type="password" placeholder="••••••••••••" />
+          </div>
+          <label class="inline-flex items-center gap-2 text-[12px] text-[var(--k-text-muted)] cursor-pointer select-none">
+            <input
+              v-model="savePasswordToCreds"
+              type="checkbox"
+              class="accent-[var(--k-accent)] cursor-pointer"
+            />
+            <span>Save to Credentials for reuse</span>
+          </label>
+        </template>
 
         <div class="grid grid-cols-[1fr_92px_auto] gap-2 items-end">
           <div class="flex flex-col gap-1">

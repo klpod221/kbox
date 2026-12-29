@@ -28,6 +28,7 @@ pub fn run() {
             let store = MailStore::open(&db_path)
                 .map_err(|e| std::io::Error::other(format!("failed to open mail store: {e}")))?;
             let state = AppState::new(store, &data_dir).map_err(std::io::Error::other)?;
+            state.migrate_legacy_oauth_settings();
             app.manage(state);
 
             let show_item = MenuItem::with_id(app, "show", "Open KBox", true, None::<&str>)?;
@@ -104,6 +105,13 @@ pub fn run() {
             commands::settings::save_app_settings,
             commands::settings::check_for_updates,
             commands::settings::open_external_url,
+            commands::credentials::get_vault_status,
+            commands::credentials::list_oauth_apps,
+            commands::credentials::save_oauth_app,
+            commands::credentials::delete_oauth_app,
+            commands::credentials::list_saved_passwords,
+            commands::credentials::save_password_entry,
+            commands::credentials::delete_saved_password,
         ])
         .run(tauri::generate_context!())
         .expect("error while running KBox");

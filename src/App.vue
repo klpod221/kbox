@@ -15,6 +15,7 @@ import SettingsModal from "./components/modals/SettingsModal.vue";
 import KSplitPane from "./components/ui/KSplitPane.vue";
 import { installAutoSync } from "./services/autoSync";
 import { installShortcuts } from "./services/shortcuts";
+import { installSyncEvents } from "./services/syncEvents";
 import { useAccountsStore } from "./stores/accounts";
 import { useUiStore } from "./stores/ui";
 
@@ -22,6 +23,7 @@ const accountsStore = useAccountsStore();
 const uiStore = useUiStore();
 let cleanupShortcuts: (() => void) | null = null;
 let cleanupAutoSync: (() => void) | null = null;
+let cleanupSyncEvents: (() => void) | null = null;
 
 onMounted(async () => {
   await uiStore.loadSettings();
@@ -29,11 +31,13 @@ onMounted(async () => {
   await accountsStore.loadAccounts();
   cleanupShortcuts = installShortcuts();
   cleanupAutoSync = installAutoSync();
+  cleanupSyncEvents = installSyncEvents();
 });
 
 onUnmounted(() => {
   cleanupShortcuts?.();
   cleanupAutoSync?.();
+  cleanupSyncEvents?.();
 });
 </script>
 

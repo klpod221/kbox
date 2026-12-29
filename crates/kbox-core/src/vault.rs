@@ -5,9 +5,59 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use klpod221_vault::VaultFile;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::Result;
 use crate::models::AccountSecret;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultBackend {
+    OsKeychain,
+    LocalKeyfile,
+}
+
+/// Loads or initializes the vault master key from the OS keychain, falling back
+/// to a mode-`0600` local keyfile when no keyring service is available.
+pub fn load_or_create_master_password(
+    service: &str,
+    account: &str,
+    fallback_key_path: &Path,
+) -> Result<(String, VaultBackend)> {
+    match klpod221_vault::keychain::load_secret(service, account) {
+        Ok(Some(existing)) if !existing.trim().is_empty() => {
+            return Ok((existing.trim().to_string(), VaultBackend::OsKeychain));
+        }
+        Ok(None) => {
+            let generated = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+            if klpod221_vault::keychain::store_secret(service, account, &generated).is_ok() {
+                return Ok((generated, VaultBackend::OsKeychain));
+            }
+        }
+        Ok(Some(_)) | Err(_) => {}
+    }
+
+    if fallback_key_path.exists() {
+        let key = fs::read_to_string(fallback_key_path)?;
+        let trimmed = key.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok((trimmed, VaultBackend::LocalKeyfile));
+        }
+    }
+
+    if let Some(parent) = fallback_key_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    fs::write(fallback_key_path, &key)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(fallback_key_path, fs::Permissions::from_mode(0o600));
+    }
+    Ok((key, VaultBackend::LocalKeyfile))
+}
 
 /// Encrypted credential store backed by `klpod221-vault` (AES-256-GCM + Argon2id).
 pub struct CredentialVault {
@@ -67,6 +117,10 @@ impl CredentialVault {
         Ok(())
     }
 
+    pub fn secret_count(&self) -> usize {
+        self.inner.secrets.len()
+    }
+
     fn persist(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -100,7 +154,8 @@ mod tests {
             expires_at_unix: 1_800_000_000,
         };
         vault.save_secret("acc-2", &oauth).unwrap();
-        vault.set_raw("__oauth_secret_gmail", "g-secret-456").unwrap();
+        vault.set_raw("oauth_app:app-1", "g-secret-456").unwrap();
+        assert_eq!(vault.secret_count(), 3);
 
         // Confirm plaintext secrets are not written to disk.
         let disk = fs::read_to_string(&vault_path).unwrap();
@@ -111,15 +166,16 @@ mod tests {
         let reopened = CredentialVault::open_or_create(&vault_path, "test-master-pw").unwrap();
         assert_eq!(reopened.load_secret("acc-1").unwrap(), Some(secret));
         assert_eq!(reopened.load_secret("acc-2").unwrap(), Some(oauth));
-        assert_eq!(reopened.get_raw("__oauth_secret_gmail"), Some("g-secret-456"));
+        assert_eq!(reopened.get_raw("oauth_app:app-1"), Some("g-secret-456"));
         assert_eq!(reopened.load_secret("missing").unwrap(), None);
 
         let mut mutable = reopened;
         mutable.delete_secret("acc-1").unwrap();
-        mutable.remove_raw("__oauth_secret_gmail").unwrap();
+        mutable.remove_raw("oauth_app:app-1").unwrap();
         let after_delete = CredentialVault::open_or_create(&vault_path, "test-master-pw").unwrap();
         assert_eq!(after_delete.load_secret("acc-1").unwrap(), None);
-        assert_eq!(after_delete.get_raw("__oauth_secret_gmail"), None);
+        assert_eq!(after_delete.get_raw("oauth_app:app-1"), None);
+        assert_eq!(after_delete.secret_count(), 1);
         assert!(after_delete.load_secret("acc-2").unwrap().is_some());
     }
 }

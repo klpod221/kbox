@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use kbox_core::imap::{
-    SyncReport, sync_account as core_sync_account, sync_folder as core_sync_folder,
-    test_imap_connection,
+    SyncReport, sync_account_with_progress, sync_folder_with_progress, test_imap_connection,
 };
 use kbox_core::models::{Account, AccountProvider, AccountSecret, AuthKind, Folder};
 use kbox_core::oauth::{
@@ -14,11 +13,14 @@ use kbox_core::oauth::{
 };
 use kbox_core::presets::{ProviderPreset, all_provider_presets};
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_notification::NotificationExt;
 use uuid::Uuid;
 
-use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
+use crate::state::{
+    AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET, oauth_app_secret_key,
+    saved_password_secret_key,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddImapAccountInput {
@@ -32,6 +34,10 @@ pub struct AddImapAccountInput {
     pub smtp_port: u16,
     pub smtp_tls: bool,
     pub password: String,
+    #[serde(default)]
+    pub password_id: Option<String>,
+    #[serde(default)]
+    pub save_password_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -39,11 +45,21 @@ pub struct StartOAuthAccountInput {
     pub email: String,
     pub display_name: String,
     pub provider: OAuthProvider,
+    #[serde(default)]
+    pub oauth_app_id: Option<String>,
+    #[serde(default)]
     pub client_id: String,
+    #[serde(default)]
     pub client_secret: Option<String>,
+    #[serde(default)]
+    pub save_app_name: Option<String>,
 }
 
-fn build_imap_account(id: String, input: &AddImapAccountInput) -> Account {
+fn build_imap_account(
+    id: String,
+    input: &AddImapAccountInput,
+    password_id: Option<String>,
+) -> Account {
     let display_name = if input.display_name.trim().is_empty() {
         input.email.trim().to_string()
     } else {
@@ -62,6 +78,8 @@ fn build_imap_account(id: String, input: &AddImapAccountInput) -> Account {
         smtp_port: input.smtp_port,
         smtp_tls: input.smtp_tls,
         signature: String::new(),
+        oauth_app_id: None,
+        password_id,
         created_at_unix: Utc::now().timestamp(),
     }
 }
@@ -87,11 +105,21 @@ pub fn list_folders(
 }
 
 #[tauri::command]
-pub async fn test_account_connection(input: AddImapAccountInput) -> Result<usize, String> {
-    let account = build_imap_account("test".to_string(), &input);
+pub async fn test_account_connection(
+    state: State<'_, AppState>,
+    input: AddImapAccountInput,
+) -> Result<usize, String> {
+    let pw = if let Some(pw_id) = input.password_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        state
+            .load_raw_secret(&saved_password_secret_key(pw_id))?
+            .ok_or_else(|| "Selected saved password not found in vault.".to_string())?
+    } else {
+        input.password.clone()
+    };
+    let account = build_imap_account("test".to_string(), &input, input.password_id.clone());
     let secret = AccountSecret::Password {
-        imap_password: input.password.clone(),
-        smtp_password: input.password,
+        imap_password: pw.clone(),
+        smtp_password: pw,
     };
     test_imap_connection(&account, &secret)
         .await
@@ -103,16 +131,53 @@ pub async fn add_imap_account(
     state: State<'_, AppState>,
     input: AddImapAccountInput,
 ) -> Result<Account, String> {
-    let account = build_imap_account(Uuid::new_v4().to_string(), &input);
-    let secret = AccountSecret::Password {
-        imap_password: input.password.clone(),
-        smtp_password: input.password,
-    };
+    let (pw, mut linked_password_id) =
+        if let Some(pw_id) = input.password_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let saved = state
+                .load_raw_secret(&saved_password_secret_key(pw_id))?
+                .ok_or_else(|| "Selected saved password not found in vault.".to_string())?;
+            (saved, Some(pw_id.to_string()))
+        } else {
+            (input.password.clone(), None)
+        };
 
-    test_imap_connection(&account, &secret)
+    let account_id = Uuid::new_v4().to_string();
+    let secret = AccountSecret::Password {
+        imap_password: pw.clone(),
+        smtp_password: pw.clone(),
+    };
+    let probe_account = build_imap_account(account_id.clone(), &input, None);
+
+    test_imap_connection(&probe_account, &secret)
         .await
         .map_err(|e| e.to_string())?;
 
+    if linked_password_id.is_none()
+        && let Some(save_name) = input
+            .save_password_as
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let new_pw_id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp();
+        {
+            let store = state.store.lock().map_err(|e| e.to_string())?;
+            store
+                .upsert_saved_password(
+                    &new_pw_id,
+                    save_name,
+                    input.email.trim(),
+                    input.provider,
+                    now,
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        state.save_raw_secret(&saved_password_secret_key(&new_pw_id), &pw)?;
+        linked_password_id = Some(new_pw_id);
+    }
+
+    let account = build_imap_account(account_id, &input, linked_password_id);
     {
         let store = state.store.lock().map_err(|e| e.to_string())?;
         store.upsert_account(&account).map_err(|e| e.to_string())?;
@@ -127,10 +192,32 @@ pub async fn start_oauth_account(
     state: State<'_, AppState>,
     input: StartOAuthAccountInput,
 ) -> Result<Account, String> {
-    let client_id = input.client_id.trim().to_string();
-    if client_id.is_empty() {
-        return Err("OAuth Client ID is required".to_string());
-    }
+    let (client_id, client_secret, linked_app_id) = if let Some(app_id) = input
+        .oauth_app_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let meta = {
+            let store = state.store.lock().map_err(|e| e.to_string())?;
+            store
+                .get_oauth_app(app_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "Selected OAuth2 app not found.".to_string())?
+        };
+        let sec = state.load_raw_secret(&oauth_app_secret_key(app_id))?;
+        (meta.client_id, sec, Some(app_id.to_string()))
+    } else {
+        let cid = input.client_id.trim().to_string();
+        if cid.is_empty() {
+            return Err("OAuth Client ID is required".to_string());
+        }
+        let sec = input
+            .client_secret
+            .clone()
+            .filter(|s| !s.trim().is_empty());
+        (cid, sec, None)
+    };
 
     let server = LoopbackServer::bind().await.map_err(|e| e.to_string())?;
     let redirect_uri = server.redirect_uri();
@@ -154,7 +241,7 @@ pub async fn start_oauth_account(
     let token = exchange_code(
         input.provider,
         &client_id,
-        input.client_secret.as_deref(),
+        client_secret.as_deref(),
         &code,
         &redirect_uri,
         &pkce.verifier,
@@ -203,6 +290,30 @@ pub async fn start_oauth_account(
         input.display_name.trim().to_string()
     };
 
+    let final_oauth_app_id = if let Some(existing_id) = linked_app_id {
+        Some(existing_id)
+    } else if let Some(app_name) = input
+        .save_app_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let new_app_id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp();
+        {
+            let store = state.store.lock().map_err(|e| e.to_string())?;
+            store
+                .upsert_oauth_app(&new_app_id, app_name, input.provider, &client_id, now)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(cs) = client_secret.as_deref() {
+            state.save_raw_secret(&oauth_app_secret_key(&new_app_id), cs)?;
+        }
+        Some(new_app_id)
+    } else {
+        None
+    };
+
     let account = Account {
         id: Uuid::new_v4().to_string(),
         email: input.email.trim().to_string(),
@@ -216,6 +327,8 @@ pub async fn start_oauth_account(
         smtp_port,
         smtp_tls,
         signature: String::new(),
+        oauth_app_id: final_oauth_app_id,
+        password_id: None,
         created_at_unix: Utc::now().timestamp(),
     };
 
@@ -231,11 +344,7 @@ pub async fn start_oauth_account(
         let _ = store.set_setting(setting_key, &client_id);
     }
     state.save_secret(&account.id, &secret)?;
-    if let Some(cs) = input
-        .client_secret
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-    {
+    if let Some(cs) = client_secret.as_deref().filter(|s| !s.trim().is_empty()) {
         state.save_oauth_client_secret(secret_key, cs)?;
     }
 
@@ -296,9 +405,11 @@ pub async fn sync_account(
     let secret = state.ensure_fresh_secret(&account).await?;
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
-    let report = core_sync_account(sync_store, &account, &secret, 30)
-        .await
-        .map_err(|e| e.to_string())?;
+    let report = sync_account_with_progress(sync_store, &account, &secret, 30, |progress| {
+        let _ = app.emit("kbox:sync-progress", &progress);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
     if had_messages_before && report.messages_added > 0 && notifications_enabled {
         let suffix = if report.messages_added == 1 { "" } else { "s" };
@@ -314,6 +425,7 @@ pub async fn sync_account(
 
 #[tauri::command]
 pub async fn sync_folder(
+    app: AppHandle,
     state: State<'_, AppState>,
     account_id: String,
     folder_id: String,
@@ -331,9 +443,11 @@ pub async fn sync_folder(
     let secret = state.ensure_fresh_secret(&account).await?;
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
-    core_sync_folder(sync_store, &account, &secret, &folder_id, 30)
-        .await
-        .map_err(|e| e.to_string())
+    sync_folder_with_progress(sync_store, &account, &secret, &folder_id, 30, |progress| {
+        let _ = app.emit("kbox:sync-progress", &progress);
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

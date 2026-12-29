@@ -6,6 +6,24 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS oauth_apps (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    provider        TEXT NOT NULL,
+    client_id       TEXT NOT NULL,
+    created_at_unix INTEGER NOT NULL,
+    updated_at_unix INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS saved_passwords (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    username_hint   TEXT NOT NULL DEFAULT '',
+    provider        TEXT NOT NULL,
+    created_at_unix INTEGER NOT NULL,
+    updated_at_unix INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS accounts (
     id              TEXT PRIMARY KEY,
     email           TEXT NOT NULL UNIQUE,
@@ -19,6 +37,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     smtp_port       INTEGER NOT NULL,
     smtp_tls        INTEGER NOT NULL,
     signature       TEXT NOT NULL DEFAULT '',
+    oauth_app_id    TEXT REFERENCES oauth_apps(id) ON DELETE SET NULL,
+    password_id     TEXT REFERENCES saved_passwords(id) ON DELETE SET NULL,
     created_at_unix INTEGER NOT NULL
 );
 
@@ -117,5 +137,29 @@ END;
 
 pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_SQL)?;
+    ensure_column(
+        conn,
+        "accounts",
+        "oauth_app_id",
+        "TEXT REFERENCES oauth_apps(id) ON DELETE SET NULL",
+    )?;
+    ensure_column(
+        conn,
+        "accounts",
+        "password_id",
+        "TEXT REFERENCES saved_passwords(id) ON DELETE SET NULL",
+    )?;
+    Ok(())
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, sql_type: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(std::result::Result::ok)
+        .any(|name| name == column);
+    if !exists {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {sql_type};"))?;
+    }
     Ok(())
 }

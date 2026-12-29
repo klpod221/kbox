@@ -11,7 +11,7 @@ async-imap = { version = "0.10", default-features = false, features = ["runtime-
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
-klpod221-vault = "0.4.0"
+klpod221-vault = { version = "0.4.0", features = ["keychain"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "tokio1", "tokio1-rustls-tls", "smtp-transport"] }
 mail-parser = "0.9"
 rand = "0.8"

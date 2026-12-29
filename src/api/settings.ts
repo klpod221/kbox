@@ -8,6 +8,7 @@ export async function getAppSettings(): Promise<AppSettings> {
   if (!isTauriRuntime()) {
     return {
       theme: "dark",
+      accent_hex: "",
       sync_interval_secs: 180,
       remote_images_policy: "block",
       close_to_tray: true,

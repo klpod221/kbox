@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod account;
+pub mod credential;
 pub mod draft;
 pub mod folder;
 pub mod message;
 
 pub use account::{Account, AccountProvider, AccountSecret, AuthKind};
+pub use credential::{OAuthAppMeta, SavedPasswordMeta, VaultStatus};
 pub use draft::Draft;
 pub use folder::{Folder, FolderRole};
 pub use message::{AttachmentMeta, EmailAddress, MessageDetail, MessageSummary, SearchQuery};

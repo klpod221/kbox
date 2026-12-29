@@ -18,6 +18,23 @@ pub struct SyncReport {
     pub messages_added: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncProgress {
+    pub stage: String,
+    pub folder: Option<String>,
+    pub current: usize,
+    pub total: usize,
+}
+
+fn emit_stage(on_progress: &mut (impl FnMut(SyncProgress) + Send), stage: &str) {
+    on_progress(SyncProgress {
+        stage: stage.to_string(),
+        folder: None,
+        current: 0,
+        total: 0,
+    });
+}
+
 fn is_noselect(attrs: &[String]) -> bool {
     attrs
         .iter()
@@ -27,11 +44,20 @@ fn is_noselect(attrs: &[String]) -> bool {
 fn store_fetches(
     store: &MailStore,
     account_id: &str,
-    folder_id: &str,
+    folder: &Folder,
     fetches: Vec<Fetch>,
+    on_progress: &mut (impl FnMut(SyncProgress) + Send),
 ) -> Result<usize> {
+    let total = fetches.len();
     let mut added = 0usize;
-    for fetch in fetches {
+    for (idx, fetch) in fetches.into_iter().enumerate() {
+        on_progress(SyncProgress {
+            stage: "Syncing".to_string(),
+            folder: Some(folder.display_name.clone()),
+            current: idx + 1,
+            total,
+        });
+
         let Some(uid) = fetch.uid else {
             continue;
         };
@@ -47,7 +73,8 @@ fn store_fetches(
                 _ => {}
             }
         }
-        if let Ok(detail) = parse_raw_message(account_id, folder_id, uid, is_read, is_starred, raw)
+        if let Ok(detail) =
+            parse_raw_message(account_id, &folder.id, uid, is_read, is_starred, raw)
         {
             let attachments = detail.attachments.clone();
             store.upsert_message(&detail)?;
@@ -57,7 +84,7 @@ fn store_fetches(
             added += 1;
         }
     }
-    store.refresh_folder_counts(folder_id)?;
+    store.refresh_folder_counts(&folder.id)?;
     Ok(added)
 }
 
@@ -67,7 +94,15 @@ async fn sync_single_folder(
     account_id: &str,
     folder: &mut Folder,
     max_messages: u32,
+    on_progress: &mut (impl FnMut(SyncProgress) + Send),
 ) -> Result<usize> {
+    on_progress(SyncProgress {
+        stage: "Opening".to_string(),
+        folder: Some(folder.display_name.clone()),
+        current: 0,
+        total: 0,
+    });
+
     let mailbox = match session.select(&folder.remote_name).await {
         Ok(mb) => mb,
         Err(_) => return Ok(0),
@@ -77,6 +112,13 @@ async fn sync_single_folder(
 
     let max_uid = store.max_uid_in_folder(&folder.id)?;
     let fetch_items = "(UID FLAGS BODY.PEEK[])";
+
+    on_progress(SyncProgress {
+        stage: "Fetching".to_string(),
+        folder: Some(folder.display_name.clone()),
+        current: 0,
+        total: 0,
+    });
 
     let fetches: Vec<Fetch> = if max_uid == 0 {
         let exists = mailbox.exists;
@@ -122,18 +164,24 @@ async fn sync_single_folder(
             .map_err(|e| KBoxError::Imap(format!("IMAP UID FETCH collect failed: {e}")))?
     };
 
-    store_fetches(store, account_id, &folder.id, fetches)
+    store_fetches(store, account_id, folder, fetches, on_progress)
 }
 
-/// Lists all selectable folders immediately and syncs `Inbox` so initial sync stays fast.
-pub async fn sync_account(
+/// Lists all selectable folders immediately and syncs `Inbox`, reporting progress via callback.
+pub async fn sync_account_with_progress<F>(
     mut store: MailStore,
     account: &Account,
     secret: &AccountSecret,
     max_per_folder: u32,
-) -> Result<SyncReport> {
+    mut on_progress: F,
+) -> Result<SyncReport>
+where
+    F: FnMut(SyncProgress) + Send,
+{
+    emit_stage(&mut on_progress, "Connecting...");
     let mut session = connect_imap(account, secret).await?;
 
+    emit_stage(&mut on_progress, "Listing folders...");
     let list_stream = session
         .list(Some(""), Some("*"))
         .await
@@ -182,9 +230,15 @@ pub async fn sync_account(
 
     let mut messages_added = 0usize;
     if let Some(mut inbox) = inbox_folder {
-        messages_added =
-            sync_single_folder(&mut session, &mut store, &account.id, &mut inbox, max_per_folder)
-                .await?;
+        messages_added = sync_single_folder(
+            &mut session,
+            &mut store,
+            &account.id,
+            &mut inbox,
+            max_per_folder,
+            &mut on_progress,
+        )
+        .await?;
     }
 
     let folders_synced = store.list_folders(&account.id)?.len();
@@ -196,24 +250,35 @@ pub async fn sync_account(
     })
 }
 
-/// Syncs a single folder on demand (e.g. when the user clicks Sent, Drafts, or a custom folder).
-pub async fn sync_folder(
+/// Syncs a single folder on demand, reporting progress via callback.
+pub async fn sync_folder_with_progress<F>(
     mut store: MailStore,
     account: &Account,
     secret: &AccountSecret,
     folder_id: &str,
     max_messages: u32,
-) -> Result<usize> {
+    mut on_progress: F,
+) -> Result<usize>
+where
+    F: FnMut(SyncProgress) + Send,
+{
     let mut folder = store
         .list_folders(&account.id)?
         .into_iter()
         .find(|f| f.id == folder_id)
         .ok_or_else(|| KBoxError::NotFound(format!("folder {folder_id}")))?;
 
+    emit_stage(&mut on_progress, "Connecting...");
     let mut session = connect_imap(account, secret).await?;
-    let added =
-        sync_single_folder(&mut session, &mut store, &account.id, &mut folder, max_messages)
-            .await?;
+    let added = sync_single_folder(
+        &mut session,
+        &mut store,
+        &account.id,
+        &mut folder,
+        max_messages,
+        &mut on_progress,
+    )
+    .await?;
     let _ = session.logout().await;
     Ok(added)
 }

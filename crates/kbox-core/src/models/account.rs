@@ -81,6 +81,10 @@ pub struct Account {
     pub smtp_port: u16,
     pub smtp_tls: bool,
     pub signature: String,
+    #[serde(default)]
+    pub oauth_app_id: Option<String>,
+    #[serde(default)]
+    pub password_id: Option<String>,
     pub created_at_unix: i64,
 }
 

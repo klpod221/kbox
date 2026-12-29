@@ -8,6 +8,7 @@ use tauri::State;
 use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
 
 const KEY_THEME: &str = "theme";
+const KEY_ACCENT_HEX: &str = "accent_hex";
 const KEY_SYNC_INTERVAL_SECS: &str = "sync_interval_secs";
 const KEY_REMOTE_IMAGES_POLICY: &str = "remote_images_policy";
 const KEY_CLOSE_TO_TRAY: &str = "close_to_tray";
@@ -18,6 +19,7 @@ const KEY_OUTLOOK_CLIENT_ID: &str = "outlook_client_id";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
+    pub accent_hex: String,
     pub sync_interval_secs: u32,
     pub remote_images_policy: String,
     pub close_to_tray: bool,
@@ -32,6 +34,7 @@ pub struct AppSettings {
 pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     let (
         theme,
+        accent_hex,
         sync_interval_secs,
         remote_images_policy,
         close_to_tray,
@@ -44,6 +47,10 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             .get_setting(KEY_THEME)
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| "dark".to_string());
+        let accent_hex = store
+            .get_setting(KEY_ACCENT_HEX)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
         let sync_interval_secs = store
             .get_setting(KEY_SYNC_INTERVAL_SECS)
             .map_err(|e| e.to_string())?
@@ -73,6 +80,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             .unwrap_or_default();
         (
             theme,
+            accent_hex,
             sync_interval_secs,
             remote_images_policy,
             close_to_tray,
@@ -87,6 +95,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
 
     Ok(AppSettings {
         theme,
+        accent_hex,
         sync_interval_secs,
         remote_images_policy,
         close_to_tray,
@@ -107,6 +116,9 @@ pub fn save_app_settings(
         let store = state.store.lock().map_err(|e| e.to_string())?;
         store
             .set_setting(KEY_THEME, &settings.theme)
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_ACCENT_HEX, settings.accent_hex.trim())
             .map_err(|e| e.to_string())?;
         store
             .set_setting(KEY_SYNC_INTERVAL_SECS, &settings.sync_interval_secs.to_string())
