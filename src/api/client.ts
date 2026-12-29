@@ -136,6 +136,42 @@ export interface MessageSummary {
   has_attachments: boolean;
 }
 
+export interface CalendarInvite {
+  summary: string;
+  start: string;
+  end: string;
+  location: string;
+  organizer: string;
+  description: string;
+}
+
+export interface EmailTemplate {
+  id: string;
+  name: string;
+  subject: string;
+  body_html: string;
+  body_text: string;
+  updated_at_unix: number;
+}
+
+export interface MailRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  match_field: "from" | "subject" | "any";
+  match_value: string;
+  action_kind: "mark_read" | "star" | "move_archive" | "move_trash";
+  created_at_unix: number;
+}
+
+export interface ScheduledEmail {
+  id: string;
+  account_id: string;
+  email_json: string;
+  send_at_unix: number;
+  created_at_unix: number;
+}
+
 export interface MessageDetail extends MessageSummary {
   to: EmailAddress[];
   cc: EmailAddress[];
@@ -143,6 +179,7 @@ export interface MessageDetail extends MessageSummary {
   body_html: string | null;
   raw_size: number;
   body_loaded: boolean;
+  calendar: CalendarInvite | null;
   attachments: AttachmentMeta[];
 }
 
@@ -165,6 +202,8 @@ export interface AppSettings {
   remote_images_policy: "block" | "allow";
   close_to_tray: boolean;
   notifications_enabled: boolean;
+  conversation_view: boolean;
+  launch_at_startup: boolean;
   gmail_client_id: string;
   gmail_client_secret: string;
   outlook_client_id: string;

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod autostart;
 pub mod commands;
 pub mod monitor;
 pub mod state;
@@ -62,6 +63,7 @@ pub fn run() {
             tray_builder.build(app)?;
 
             monitor::spawn_mail_monitor(app.handle().clone());
+            monitor::spawn_scheduler(app.handle().clone());
 
             Ok(())
         })
@@ -90,6 +92,7 @@ pub fn run() {
             commands::accounts::start_oauth_account,
             commands::accounts::delete_account,
             commands::accounts::update_account_signature,
+            commands::accounts::update_account_display_name,
             commands::accounts::update_account_password,
             commands::accounts::sync_account,
             commands::accounts::sync_folder,
@@ -103,6 +106,9 @@ pub fn run() {
             commands::mail::sanitize_html,
             commands::mail::delete_messages,
             commands::mail::move_messages,
+            commands::mail::download_attachment,
+            commands::mail::mark_folder_all_read,
+            commands::mail::empty_folder,
             commands::compose::send_email,
             commands::compose::save_draft,
             commands::compose::list_drafts,
@@ -119,6 +125,17 @@ pub fn run() {
             commands::credentials::list_saved_passwords,
             commands::credentials::save_password_entry,
             commands::credentials::delete_saved_password,
+            commands::automation::list_templates,
+            commands::automation::save_template,
+            commands::automation::delete_template,
+            commands::automation::list_rules,
+            commands::automation::save_rule,
+            commands::automation::delete_rule,
+            commands::automation::schedule_email,
+            commands::automation::list_scheduled_emails,
+            commands::automation::cancel_scheduled_email,
+            commands::automation::snooze_message,
+            commands::automation::list_thread_messages,
         ])
         .run(tauri::generate_context!())
         .expect("error while running KBox");

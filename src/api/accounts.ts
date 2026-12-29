@@ -102,6 +102,14 @@ export async function updateAccountSignature(
   await invoke("update_account_signature", { accountId, signature });
 }
 
+export async function updateAccountDisplayName(
+  accountId: string,
+  displayName: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("update_account_display_name", { accountId, displayName });
+}
+
 export async function updateAccountPassword(
   accountId: string,
   password: string,

@@ -15,6 +15,8 @@ const KEY_SYNC_WINDOW_DAYS: &str = "sync_window_days";
 const KEY_REMOTE_IMAGES_POLICY: &str = "remote_images_policy";
 const KEY_CLOSE_TO_TRAY: &str = "close_to_tray";
 const KEY_NOTIFICATIONS_ENABLED: &str = "notifications_enabled";
+const KEY_CONVERSATION_VIEW: &str = "conversation_view";
+const KEY_LAUNCH_AT_STARTUP: &str = "launch_at_startup";
 const KEY_GMAIL_CLIENT_ID: &str = "gmail_client_id";
 const KEY_OUTLOOK_CLIENT_ID: &str = "outlook_client_id";
 
@@ -27,6 +29,8 @@ pub struct AppSettings {
     pub remote_images_policy: String,
     pub close_to_tray: bool,
     pub notifications_enabled: bool,
+    pub conversation_view: bool,
+    pub launch_at_startup: bool,
     pub gmail_client_id: String,
     pub gmail_client_secret: String,
     pub outlook_client_id: String,
@@ -43,6 +47,8 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         remote_images_policy,
         close_to_tray,
         notifications_enabled,
+        conversation_view,
+        launch_at_startup,
         gmail_client_id,
         outlook_client_id,
     ) = {
@@ -79,6 +85,16 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             .map_err(|e| e.to_string())?
             .map(|v| v != "false")
             .unwrap_or(true);
+        let conversation_view = store
+            .get_setting(KEY_CONVERSATION_VIEW)
+            .map_err(|e| e.to_string())?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+        let launch_at_startup = store
+            .get_setting(KEY_LAUNCH_AT_STARTUP)
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
         let gmail_client_id = store
             .get_setting(KEY_GMAIL_CLIENT_ID)
             .map_err(|e| e.to_string())?
@@ -95,6 +111,8 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             remote_images_policy,
             close_to_tray,
             notifications_enabled,
+            conversation_view,
+            launch_at_startup,
             gmail_client_id,
             outlook_client_id,
         )
@@ -111,6 +129,8 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         remote_images_policy,
         close_to_tray,
         notifications_enabled,
+        conversation_view,
+        launch_at_startup,
         gmail_client_id,
         gmail_client_secret,
         outlook_client_id,
@@ -162,6 +182,26 @@ pub fn save_app_settings(
             )
             .map_err(|e| e.to_string())?;
         store
+            .set_setting(
+                KEY_CONVERSATION_VIEW,
+                if settings.conversation_view {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(
+                KEY_LAUNCH_AT_STARTUP,
+                if settings.launch_at_startup {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        store
             .set_setting(KEY_GMAIL_CLIENT_ID, settings.gmail_client_id.trim())
             .map_err(|e| e.to_string())?;
         store
@@ -170,6 +210,7 @@ pub fn save_app_settings(
     }
     state.save_oauth_client_secret(VAULT_KEY_GMAIL_SECRET, &settings.gmail_client_secret)?;
     state.save_oauth_client_secret(VAULT_KEY_OUTLOOK_SECRET, &settings.outlook_client_secret)?;
+    let _ = crate::autostart::set_autostart(settings.launch_at_startup);
     Ok(())
 }
 

@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use mail_parser::{Addr, MessageParser, MimeHeaders};
 
 use crate::error::{KBoxError, Result};
@@ -50,6 +52,24 @@ fn map_addresses(list: Option<&[Addr<'_>]>) -> Vec<EmailAddress> {
         .collect()
 }
 
+fn replace_case_insensitive(input: &str, needle: &str, replacement: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let needle_lower = needle.to_ascii_lowercase();
+    if !lower.contains(&needle_lower) {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut idx = 0;
+    while let Some(pos) = lower[idx..].find(&needle_lower) {
+        let abs = idx + pos;
+        out.push_str(&input[idx..abs]);
+        out.push_str(replacement);
+        idx = abs + needle_lower.len();
+    }
+    out.push_str(&input[idx..]);
+    out
+}
+
 fn build_snippet(text: &str) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = collapsed.chars();
@@ -97,34 +117,66 @@ pub fn parse_raw_message(
         .body_text(0)
         .map(|c| c.into_owned())
         .unwrap_or_default();
-    let body_html = parsed.body_html(0).map(|c| c.into_owned());
-    let snippet = build_snippet(if !body_text.is_empty() {
-        &body_text
-    } else {
-        body_html.as_deref().unwrap_or("")
-    });
+    let mut body_html = parsed.body_html(0).map(|c| c.into_owned());
+    let mut calendar = None;
 
     let attachments: Vec<AttachmentMeta> = parsed
         .attachments()
         .enumerate()
-        .map(|(idx, att)| AttachmentMeta {
-            id: format!("{msg_id}:att:{idx}"),
-            message_id: msg_id.clone(),
-            filename: att
-                .attachment_name()
-                .unwrap_or("attachment")
-                .to_string(),
-            content_type: att
+        .map(|(idx, att)| {
+            let content_type = att
                 .content_type()
                 .map(|ct| match ct.subtype() {
                     Some(sub) => format!("{}/{sub}", ct.ctype()),
                     None => ct.ctype().to_string(),
                 })
-                .unwrap_or_else(|| "application/octet-stream".to_string()),
-            size_bytes: att.contents().len() as u64,
-            content_id: att.content_id().map(str::to_string),
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            let content_id = att.content_id().map(str::to_string);
+            let filename = att
+                .attachment_name()
+                .unwrap_or("attachment")
+                .to_string();
+
+            // Parse first .ics calendar invite if present.
+            if calendar.is_none()
+                && (content_type.eq_ignore_ascii_case("text/calendar")
+                    || filename.to_ascii_lowercase().ends_with(".ics"))
+            {
+                calendar = crate::ics::parse_ics(att.contents());
+            }
+
+            // Inline cid: image replacement for images <= 2 MB.
+            if let (Some(html), Some(cid)) = (body_html.as_mut(), content_id.as_deref()) {
+                let clean_cid = cid.trim().trim_matches(['<', '>']);
+                if !clean_cid.is_empty()
+                    && content_type.to_ascii_lowercase().starts_with("image/")
+                    && att.contents().len() <= 2 * 1024 * 1024
+                {
+                    let data_uri = format!(
+                        "data:{content_type};base64,{}",
+                        STANDARD.encode(att.contents())
+                    );
+                    let needle = format!("cid:{clean_cid}");
+                    *html = replace_case_insensitive(html, &needle, &data_uri);
+                }
+            }
+
+            AttachmentMeta {
+                id: format!("{msg_id}:att:{idx}"),
+                message_id: msg_id.clone(),
+                filename,
+                content_type,
+                size_bytes: att.contents().len() as u64,
+                content_id,
+            }
         })
         .collect();
+
+    let snippet = build_snippet(if !body_text.is_empty() {
+        &body_text
+    } else {
+        body_html.as_deref().unwrap_or("")
+    });
 
     Ok(MessageDetail {
         id: msg_id,
@@ -147,6 +199,7 @@ pub fn parse_raw_message(
         has_attachments: !attachments.is_empty(),
         raw_size: raw.len() as u64,
         body_loaded: true,
+        calendar,
         attachments,
     })
 }
@@ -212,6 +265,7 @@ pub fn parse_header_only_message(
         has_attachments,
         raw_size: raw_headers.len() as u64,
         body_loaded: false,
+        calendar: None,
         attachments: Vec::new(),
     })
 }
@@ -288,5 +342,32 @@ mod tests {
         assert!(detail.has_attachments);
         assert!(detail.body_text.is_empty());
         assert!(detail.body_html.is_none());
+    }
+
+    #[test]
+    fn resolves_inline_cid_images_to_data_uris() {
+        let raw = concat!(
+            "From: Bank <no-reply@bank.example>\r\n",
+            "To: User <user@example.com>\r\n",
+            "Subject: Logo\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"rel\"\r\n",
+            "\r\n",
+            "--rel\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"cid:logo123@bank\" alt=\"logo\"></p>\r\n",
+            "--rel\r\n",
+            "Content-Type: image/png; name=\"logo.png\"\r\n",
+            "Content-ID: <logo123@bank>\r\n",
+            "Content-Disposition: inline; filename=\"logo.png\"\r\n",
+            "\r\n",
+            "PNGDATA\r\n",
+            "--rel--\r\n"
+        );
+        let detail = parse_raw_message("acc-1", "fld-1", 9, false, false, raw.as_bytes()).unwrap();
+        let html = detail.body_html.unwrap();
+        assert!(!html.contains("cid:logo123@bank"));
+        assert!(html.contains("data:image/png;base64,"));
     }
 }

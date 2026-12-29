@@ -7,6 +7,7 @@ use async_imap::Session;
 use async_imap::types::{Fetch, Flag};
 use chrono::{Datelike, Utc};
 use futures_util::TryStreamExt;
+use mail_parser::{MessageParser, MimeHeaders};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
@@ -102,9 +103,14 @@ fn store_fetches(
                 _ => {}
             }
         }
-        if let Ok(detail) =
+        if let Ok(mut detail) =
             parse_raw_message(account_id, &folder.id, uid, is_read, is_starred, raw)
         {
+            if !existed
+                && let Ok(Some(target_folder_id)) = store.apply_rules_to_message(&mut detail)
+            {
+                detail.folder_id = target_folder_id;
+            }
             let attachments = detail.attachments.clone();
             store.upsert_message(&detail)?;
             if !attachments.is_empty() {
@@ -298,6 +304,35 @@ where
         messages_added,
         new_notices,
     })
+}
+
+/// Fast incremental sync for `INBOX` only (skips `IMAP LIST`), used on real-time IDLE wake-ups.
+pub async fn sync_inbox_new_messages(
+    mut store: MailStore,
+    account: &Account,
+    secret: &AccountSecret,
+    inbox_folder_id: &str,
+    max_messages: u32,
+) -> Result<(usize, Vec<NewMessageNotice>)> {
+    let mut folder = store
+        .list_folders(&account.id)?
+        .into_iter()
+        .find(|f| f.id == inbox_folder_id)
+        .ok_or_else(|| KBoxError::NotFound(format!("folder {inbox_folder_id}")))?;
+
+    let mut session = connect_imap(account, secret).await?;
+    let mut noop = |_| {};
+    let result = sync_single_folder(
+        &mut session,
+        &mut store,
+        &account.id,
+        &mut folder,
+        max_messages,
+        &mut noop,
+    )
+    .await?;
+    let _ = session.logout().await;
+    Ok(result)
 }
 
 /// Syncs a single folder on demand, reporting progress via callback.
@@ -515,6 +550,61 @@ pub async fn fetch_message_body(
         }
     }
     Ok(detail)
+}
+
+/// Fetches a single attachment's filename, MIME type, and raw bytes directly from IMAP.
+pub async fn fetch_attachment_bytes(
+    account: &Account,
+    secret: &AccountSecret,
+    remote_name: &str,
+    uid: u32,
+    attachment_index: usize,
+) -> Result<(String, String, Vec<u8>)> {
+    timeout(Duration::from_secs(20), async {
+        let mut session = connect_imap(account, secret).await?;
+        session
+            .select(remote_name)
+            .await
+            .map_err(|e| KBoxError::Imap(format!("IMAP SELECT failed: {e}")))?;
+        let stream = session
+            .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
+            .await
+            .map_err(|e| KBoxError::Imap(format!("IMAP attachment fetch failed: {e}")))?;
+        let fetches: Vec<Fetch> = stream
+            .try_collect()
+            .await
+            .map_err(|e| KBoxError::Imap(format!("IMAP attachment collect failed: {e}")))?;
+        let _ = session.logout().await;
+
+        let fetch = fetches
+            .into_iter()
+            .next()
+            .ok_or_else(|| KBoxError::NotFound("message not found on IMAP server".to_string()))?;
+        let raw = fetch
+            .body()
+            .ok_or_else(|| KBoxError::NotFound("empty message body from IMAP".to_string()))?;
+        let parsed = MessageParser::default()
+            .parse(raw)
+            .ok_or_else(|| KBoxError::Imap("failed to parse message for attachment".to_string()))?;
+        let att = parsed
+            .attachments()
+            .nth(attachment_index)
+            .ok_or_else(|| KBoxError::NotFound("attachment not found in message".to_string()))?;
+        let filename = att
+            .attachment_name()
+            .unwrap_or("attachment")
+            .to_string();
+        let content_type = att
+            .content_type()
+            .map(|ct| match ct.subtype() {
+                Some(sub) => format!("{}/{sub}", ct.ctype()),
+                None => ct.ctype().to_string(),
+            })
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        Ok((filename, content_type, att.contents().to_vec()))
+    })
+    .await
+    .map_err(|_| KBoxError::Imap("IMAP attachment fetch timed out".to_string()))?
 }
 
 pub async fn imap_set_flags(

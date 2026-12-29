@@ -13,6 +13,7 @@ import AddAccountModal from "./components/modals/AddAccountModal.vue";
 import ComposeModal from "./components/modals/ComposeModal.vue";
 import SettingsModal from "./components/modals/SettingsModal.vue";
 import KSplitPane from "./components/ui/KSplitPane.vue";
+import KToast from "./components/ui/KToast.vue";
 import { useViewport } from "./composables/useViewport";
 import { installAutoSync } from "./services/autoSync";
 import { installShortcuts } from "./services/shortcuts";
@@ -138,6 +139,15 @@ onUnmounted(() => {
     <SettingsModal
       :open="uiStore.activeModal === 'settings'"
       @update:open="(v) => (uiStore.activeModal = v ? 'settings' : null)"
+    />
+
+    <KToast
+      :open="uiStore.toast.open"
+      :message="uiStore.toast.message"
+      :variant="uiStore.toast.variant"
+      :action-label="uiStore.toast.actionLabel"
+      @action="uiStore.toast.onAction?.(); uiStore.dismissToast()"
+      @close="uiStore.dismissToast()"
     />
   </TooltipProvider>
 </template>

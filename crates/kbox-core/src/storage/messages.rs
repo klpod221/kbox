@@ -12,12 +12,17 @@ impl MailStore {
     pub fn upsert_message(&self, msg: &MessageDetail) -> Result<()> {
         let to_json = serde_json::to_string(&msg.to)?;
         let cc_json = serde_json::to_string(&msg.cc)?;
+        let calendar_json = msg
+            .calendar
+            .as_ref()
+            .and_then(|c| serde_json::to_string(c).ok());
         self.conn().execute(
             "INSERT INTO messages (
                 id, account_id, folder_id, uid, message_id_header, thread_id,
                 subject, from_name, from_addr, to_json, cc_json, date_unix,
-                snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size, body_loaded
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                snippet, body_text, body_html, is_read, is_starred, has_attachments,
+                raw_size, body_loaded, calendar_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             ON CONFLICT(folder_id, uid) DO UPDATE SET
                 message_id_header = excluded.message_id_header,
                 thread_id = excluded.thread_id,
@@ -34,7 +39,8 @@ impl MailStore {
                 is_starred = excluded.is_starred,
                 has_attachments = excluded.has_attachments,
                 raw_size = excluded.raw_size,
-                body_loaded = excluded.body_loaded",
+                body_loaded = excluded.body_loaded,
+                calendar_json = excluded.calendar_json",
             params![
                 msg.id,
                 msg.account_id,
@@ -56,6 +62,7 @@ impl MailStore {
                 msg.has_attachments as i32,
                 msg.raw_size as i64,
                 msg.body_loaded as i32,
+                calendar_json,
             ],
         )?;
         self.refresh_folder_counts(&msg.folder_id)?;
@@ -145,7 +152,8 @@ impl MailStore {
             .query_row(
                 "SELECT id, account_id, folder_id, uid, message_id_header, thread_id,
                         subject, from_name, from_addr, to_json, cc_json, date_unix,
-                        snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size, body_loaded
+                        snippet, body_text, body_html, is_read, is_starred, has_attachments,
+                        raw_size, body_loaded, calendar_json
                  FROM messages
                  WHERE id = ?1",
                 params![message_id],
@@ -156,6 +164,10 @@ impl MailStore {
                         serde_json::from_str(&to_json).unwrap_or_default();
                     let cc: Vec<EmailAddress> =
                         serde_json::from_str(&cc_json).unwrap_or_default();
+                    let calendar_json: Option<String> = row.get(20)?;
+                    let calendar = calendar_json
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str(s).ok());
                     Ok(MessageDetail {
                         id: row.get(0)?,
                         account_id: row.get(1)?,
@@ -177,6 +189,7 @@ impl MailStore {
                         has_attachments: row.get::<_, i32>(17)? != 0,
                         raw_size: row.get::<_, i64>(18)? as u64,
                         body_loaded: row.get::<_, i32>(19)? != 0,
+                        calendar,
                         attachments: Vec::new(),
                     })
                 },
@@ -188,6 +201,61 @@ impl MailStore {
         };
         msg.attachments = self.list_attachments(&msg.id)?;
         Ok(Some(msg))
+    }
+
+    pub fn list_thread_messages(
+        &self,
+        account_id: &str,
+        thread_id: &str,
+    ) -> Result<Vec<MessageDetail>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, account_id, folder_id, uid, message_id_header, thread_id,
+                    subject, from_name, from_addr, to_json, cc_json, date_unix,
+                    snippet, body_text, body_html, is_read, is_starred, has_attachments,
+                    raw_size, body_loaded, calendar_json
+             FROM messages
+             WHERE account_id = ?1 AND thread_id = ?2
+             ORDER BY date_unix ASC, uid ASC",
+        )?;
+        let rows = stmt.query_map(params![account_id, thread_id], |row| {
+            let to_json: String = row.get(9)?;
+            let cc_json: String = row.get(10)?;
+            let to: Vec<EmailAddress> = serde_json::from_str(&to_json).unwrap_or_default();
+            let cc: Vec<EmailAddress> = serde_json::from_str(&cc_json).unwrap_or_default();
+            let calendar_json: Option<String> = row.get(20)?;
+            let calendar = calendar_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+            Ok(MessageDetail {
+                id: row.get(0)?,
+                account_id: row.get(1)?,
+                folder_id: row.get(2)?,
+                uid: row.get(3)?,
+                message_id_header: row.get(4)?,
+                thread_id: row.get(5)?,
+                subject: row.get(6)?,
+                from_name: row.get(7)?,
+                from_addr: row.get(8)?,
+                to,
+                cc,
+                date_unix: row.get(11)?,
+                snippet: row.get(12)?,
+                body_text: row.get(13)?,
+                body_html: row.get(14)?,
+                is_read: row.get::<_, i32>(15)? != 0,
+                is_starred: row.get::<_, i32>(16)? != 0,
+                has_attachments: row.get::<_, i32>(17)? != 0,
+                raw_size: row.get::<_, i64>(18)? as u64,
+                body_loaded: row.get::<_, i32>(19)? != 0,
+                calendar,
+                attachments: Vec::new(),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn list_attachments(&self, message_id: &str) -> Result<Vec<AttachmentMeta>> {
@@ -410,5 +478,51 @@ impl MailStore {
             self.refresh_folder_counts(&folder_id)?;
         }
         Ok(())
+    }
+
+    /// Marks every unread message in a folder as read and returns their IMAP targets.
+    pub fn mark_folder_all_read(&self, folder_id: &str) -> Result<Vec<(String, String, u32)>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT m.account_id, f.remote_name, m.uid
+             FROM messages m
+             JOIN folders f ON f.id = m.folder_id
+             WHERE m.folder_id = ?1 AND m.is_read = 0",
+        )?;
+        let rows = stmt.query_map(params![folder_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut targets = Vec::new();
+        for row in rows {
+            targets.push(row?);
+        }
+        self.conn().execute(
+            "UPDATE messages SET is_read = 1 WHERE folder_id = ?1 AND is_read = 0",
+            params![folder_id],
+        )?;
+        self.refresh_folder_counts(folder_id)?;
+        Ok(targets)
+    }
+
+    /// Deletes all messages in a folder from SQLite and returns their IMAP targets.
+    pub fn empty_folder(&self, folder_id: &str) -> Result<Vec<(String, String, u32)>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT m.account_id, f.remote_name, m.uid
+             FROM messages m
+             JOIN folders f ON f.id = m.folder_id
+             WHERE m.folder_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![folder_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut targets = Vec::new();
+        for row in rows {
+            targets.push(row?);
+        }
+        self.conn().execute(
+            "DELETE FROM messages WHERE folder_id = ?1",
+            params![folder_id],
+        )?;
+        self.refresh_folder_counts(folder_id)?;
+        Ok(targets)
     }
 }

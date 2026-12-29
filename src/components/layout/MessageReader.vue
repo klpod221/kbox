@@ -6,17 +6,26 @@ import { computed, ref, watch } from "vue";
 import {
   Archive,
   ArrowLeft,
+  Calendar,
+  Clock,
+  Download,
   Forward,
   ImageOff,
   Inbox,
   Loader2,
+  MapPin,
+  Moon,
   Paperclip,
+  Printer,
   Reply,
   ReplyAll,
+  Sun,
   Trash2,
+  User,
 } from "lucide-vue-next";
-import { sanitizeHtml } from "../../api/mail";
-import type { SanitizedHtml } from "../../api/client";
+import { snoozeMessage } from "../../api/automation";
+import { downloadAttachment, sanitizeHtml } from "../../api/mail";
+import type { AttachmentMeta, SanitizedHtml } from "../../api/client";
 import { useViewport } from "../../composables/useViewport";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
@@ -31,6 +40,49 @@ const { mode } = useViewport();
 const allowRemoteImages = ref(uiStore.remoteImagesPolicy === "allow");
 const sanitized = ref<SanitizedHtml | null>(null);
 const inlineMode = ref<"reply" | "reply_all" | "forward" | null>(null);
+const darkReader = ref(false);
+const downloadingId = ref<string | null>(null);
+const iframeRef = ref<HTMLIFrameElement | null>(null);
+const showSnoozeMenu = ref(false);
+
+const earlierThreadMessages = computed(() => {
+  const curId = mailStore.selectedMessage?.id;
+  if (!uiStore.conversationView || mailStore.threadMessages.length <= 1) return [];
+  return mailStore.threadMessages.filter((m) => m.id !== curId);
+});
+
+async function onSnooze(hours: number, label: string) {
+  const msg = mailStore.selectedMessage;
+  if (!msg) return;
+  showSnoozeMenu.value = false;
+  await snoozeMessage(msg.id, Math.floor(Date.now() / 1000) + hours * 3600);
+  uiStore.showToast(`Snoozed ${label}`, { variant: "success" });
+}
+
+async function onDownloadAttachment(att: AttachmentMeta) {
+  const msg = mailStore.selectedMessage;
+  if (!msg || downloadingId.value) return;
+  downloadingId.value = att.id;
+  try {
+    const savedPath = await downloadAttachment(msg.id, att.id);
+    uiStore.showToast(`Saved ${att.filename}`, { variant: "success" });
+    void savedPath;
+  } catch (err) {
+    uiStore.showToast(err instanceof Error ? err.message : String(err), {
+      variant: "danger",
+    });
+  } finally {
+    downloadingId.value = null;
+  }
+}
+
+function onPrint() {
+  try {
+    iframeRef.value?.contentWindow?.print();
+  } catch {
+    window.print();
+  }
+}
 
 watch(
   [() => mailStore.selectedMessage?.id, () => uiStore.remoteImagesPolicy],
@@ -113,7 +165,49 @@ function formatBytes(bytes: number): string {
           </KTooltip>
         </div>
 
-        <div class="flex items-center gap-1 shrink-0">
+        <div class="flex items-center gap-1 shrink-0 relative">
+          <KTooltip text="Snooze">
+            <KButton variant="ghost" size="sm" @click="showSnoozeMenu = !showSnoozeMenu">
+              <Clock class="w-3.5 h-3.5" />
+            </KButton>
+          </KTooltip>
+          <div
+            v-if="showSnoozeMenu"
+            class="absolute right-0 top-full mt-1 z-30 w-[160px] p-1 rounded-[var(--k-radius-md)] bg-[var(--k-bg-secondary)] border border-[var(--k-border-strong)] flex flex-col"
+          >
+            <button
+              type="button"
+              class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+              @click="onSnooze(3, 'for 3 hours')"
+            >
+              In 3 hours
+            </button>
+            <button
+              type="button"
+              class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+              @click="onSnooze(24, 'until tomorrow')"
+            >
+              Tomorrow
+            </button>
+            <button
+              type="button"
+              class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+              @click="onSnooze(24 * 7, 'until next week')"
+            >
+              Next week
+            </button>
+          </div>
+          <KTooltip :text="darkReader ? 'Light email background' : 'Dark email background'">
+            <KButton variant="ghost" size="sm" @click="darkReader = !darkReader">
+              <Sun v-if="darkReader" class="w-3.5 h-3.5" />
+              <Moon v-else class="w-3.5 h-3.5" />
+            </KButton>
+          </KTooltip>
+          <KTooltip text="Print">
+            <KButton variant="ghost" size="sm" @click="onPrint">
+              <Printer class="w-3.5 h-3.5" />
+            </KButton>
+          </KTooltip>
           <KTooltip text="Archive">
             <KButton
               variant="ghost"
@@ -174,19 +268,72 @@ function formatBytes(bytes: number): string {
           v-if="mailStore.selectedMessage.attachments.length > 0"
           class="flex flex-wrap gap-1.5 pt-1"
         >
-          <div
+          <button
             v-for="att in mailStore.selectedMessage.attachments"
             :key="att.id"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] text-[12px] text-[var(--k-text-secondary)]"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] hover:border-[var(--k-accent)] text-[12px] text-[var(--k-text-secondary)] hover:text-[var(--k-text-primary)] cursor-pointer transition-colors disabled:opacity-60"
+            :disabled="downloadingId === att.id"
+            :title="`Download ${att.filename}`"
+            @click="onDownloadAttachment(att)"
           >
-            <Paperclip class="w-3.5 h-3.5 text-[var(--k-text-dim)]" />
+            <Loader2 v-if="downloadingId === att.id" class="w-3.5 h-3.5 animate-spin text-[var(--k-accent)]" />
+            <Paperclip v-else class="w-3.5 h-3.5 text-[var(--k-text-dim)]" />
             <span>{{ att.filename }}</span>
             <span class="text-[11px] text-[var(--k-text-dim)]">
               ({{ formatBytes(att.size_bytes) }})
             </span>
-          </div>
+            <Download class="w-3 h-3 text-[var(--k-text-dim)]" />
+          </button>
         </div>
       </header>
+
+      <div
+        v-if="mailStore.selectedMessage.calendar"
+        class="mx-5 mt-3 p-3 rounded-[var(--k-radius-md)] bg-[var(--k-accent-bg)] border border-[var(--k-accent-border)] flex flex-col gap-1.5 shrink-0"
+      >
+        <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--k-text-primary)]">
+          <Calendar class="w-4 h-4 text-[var(--k-accent)] shrink-0" />
+          <span class="truncate">{{ mailStore.selectedMessage.calendar.summary }}</span>
+        </div>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--k-text-secondary)]">
+          <span v-if="mailStore.selectedMessage.calendar.start">
+            {{ mailStore.selectedMessage.calendar.start }}
+            <template v-if="mailStore.selectedMessage.calendar.end">
+              → {{ mailStore.selectedMessage.calendar.end }}
+            </template>
+          </span>
+          <span v-if="mailStore.selectedMessage.calendar.location" class="inline-flex items-center gap-1">
+            <MapPin class="w-3 h-3 text-[var(--k-text-dim)]" />
+            {{ mailStore.selectedMessage.calendar.location }}
+          </span>
+          <span v-if="mailStore.selectedMessage.calendar.organizer" class="inline-flex items-center gap-1">
+            <User class="w-3 h-3 text-[var(--k-text-dim)]" />
+            {{ mailStore.selectedMessage.calendar.organizer }}
+          </span>
+        </div>
+      </div>
+
+      <div
+        v-if="earlierThreadMessages.length > 0"
+        class="px-5 py-2 border-b border-[var(--k-border-subtle)] bg-[var(--k-bg-primary)] flex flex-col gap-1.5 shrink-0 max-h-[140px] overflow-y-auto"
+      >
+        <button
+          v-for="prev in earlierThreadMessages"
+          :key="prev.id"
+          type="button"
+          class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-secondary)] border border-[var(--k-border-subtle)] hover:border-[var(--k-accent)] text-left cursor-pointer text-[12px]"
+          @click="mailStore.selectMessage(prev.id)"
+        >
+          <span class="font-medium text-[var(--k-text-primary)] truncate">
+            {{ prev.from_name || prev.from_addr }}
+          </span>
+          <span class="text-[var(--k-text-muted)] truncate flex-1">{{ prev.snippet }}</span>
+          <span class="text-[11px] text-[var(--k-text-dim)] shrink-0">
+            {{ formatFullDate(prev.date_unix) }}
+          </span>
+        </button>
+      </div>
 
       <div
         v-if="sanitized?.has_remote_images && !allowRemoteImages"
@@ -210,9 +357,11 @@ function formatBytes(bytes: number): string {
       </div>
       <iframe
         v-else-if="sanitized"
+        ref="iframeRef"
         sandbox="allow-popups allow-popups-to-escape-sandbox"
         :srcdoc="sanitized.html"
-        class="w-full flex-1 min-h-0 border-0 bg-white"
+        class="w-full flex-1 min-h-0 border-0 bg-white transition-[filter]"
+        :style="darkReader ? 'filter: invert(0.92) hue-rotate(180deg);' : undefined"
         title="Message content"
       />
       <div v-else class="flex-1 overflow-y-auto px-5 py-4 min-h-0">

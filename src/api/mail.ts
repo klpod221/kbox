@@ -65,3 +65,23 @@ export async function moveMessages(
   if (!isTauriRuntime()) return;
   await invoke("move_messages", { messageIds, targetFolderId });
 }
+
+export async function downloadAttachment(
+  messageId: string,
+  attachmentId: string,
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Downloading attachments requires the KBox desktop app.");
+  }
+  return invoke<string>("download_attachment", { messageId, attachmentId });
+}
+
+export async function markFolderAllRead(folderId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("mark_folder_all_read", { folderId });
+}
+
+export async function emptyFolder(folderId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("empty_folder", { folderId });
+}

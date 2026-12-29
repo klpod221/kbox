@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
 
 use kbox_core::imap::{
-    fetch_message_body as core_fetch_message_body, imap_delete_messages, imap_move_messages,
-    imap_set_flags,
+    fetch_attachment_bytes, fetch_message_body as core_fetch_message_body, imap_delete_messages,
+    imap_move_messages, imap_set_flags,
 };
 use kbox_core::models::{FolderRole, MessageDetail, MessageSummary, SearchQuery};
 use kbox_core::sanitize::{SanitizedHtml, sanitize_email_html};
@@ -275,4 +277,177 @@ pub fn move_messages(
     }
 
     Ok(())
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "attachment".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn unique_download_path(dir: &std::path::Path, filename: &str) -> PathBuf {
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(filename);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|s| s.to_str());
+    for i in 1..1000 {
+        let name = match ext {
+            Some(e) => format!("{stem} ({i}).{e}"),
+            None => format!("{stem} ({i})"),
+        };
+        let next = dir.join(name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
+
+#[tauri::command]
+pub async fn download_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_id: String,
+    attachment_id: String,
+) -> Result<String, String> {
+    let attachment_index = attachment_id
+        .rsplit(":att:")
+        .next()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(0);
+
+    let (account, remote_name, uid) = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        let (account_id, _, remote_name, uid) = store
+            .get_message_imap_location(&message_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Message not found.".to_string())?;
+        let account = store
+            .list_accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(|| format!("account not found: {account_id}"))?;
+        (account, remote_name, uid)
+    };
+
+    let secret = state.ensure_fresh_secret(&account).await?;
+    let (filename, _ct, bytes) =
+        fetch_attachment_bytes(&account, &secret, &remote_name, uid, attachment_index)
+            .await
+            .map_err(|e| e.to_string())?;
+
+    let download_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("failed to locate download directory: {e}"))?;
+    fs::create_dir_all(&download_dir).map_err(|e| e.to_string())?;
+    let safe_name = sanitize_filename(&filename);
+    let target = unique_download_path(&download_dir, &safe_name);
+    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn mark_folder_all_read(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder_id: String,
+) -> Result<usize, String> {
+    let targets = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store
+            .mark_folder_all_read(&folder_id)
+            .map_err(|e| e.to_string())?
+    };
+    let count = targets.len();
+    if !targets.is_empty() {
+        let grouped = group_targets_by_folder(targets);
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            for ((account_id, remote_folder), uids) in grouped {
+                let account = {
+                    let state = app_handle.state::<AppState>();
+                    let Ok(store) = state.store.lock() else {
+                        continue;
+                    };
+                    store
+                        .list_accounts()
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|a| a.id == account_id))
+                };
+                let Some(account) = account else {
+                    continue;
+                };
+                let secret = {
+                    let state = app_handle.state::<AppState>();
+                    state.ensure_fresh_secret(&account).await.ok()
+                };
+                if let Some(secret) = secret {
+                    let _ =
+                        imap_set_flags(&account, &secret, &remote_folder, &uids, Some(true), None)
+                            .await;
+                }
+            }
+        });
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn empty_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder_id: String,
+) -> Result<usize, String> {
+    let targets = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store.empty_folder(&folder_id).map_err(|e| e.to_string())?
+    };
+    let count = targets.len();
+    if !targets.is_empty() {
+        let grouped = group_targets_by_folder(targets);
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            for ((account_id, remote_folder), uids) in grouped {
+                let account = {
+                    let state = app_handle.state::<AppState>();
+                    let Ok(store) = state.store.lock() else {
+                        continue;
+                    };
+                    store
+                        .list_accounts()
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|a| a.id == account_id))
+                };
+                let Some(account) = account else {
+                    continue;
+                };
+                let secret = {
+                    let state = app_handle.state::<AppState>();
+                    state.ensure_fresh_secret(&account).await.ok()
+                };
+                if let Some(secret) = secret {
+                    let _ =
+                        imap_delete_messages(&account, &secret, &remote_folder, &uids, None).await;
+                }
+            }
+        });
+    }
+    Ok(count)
 }

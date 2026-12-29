@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS messages (
     has_attachments   INTEGER NOT NULL DEFAULT 0,
     raw_size          INTEGER NOT NULL DEFAULT 0,
     body_loaded       INTEGER NOT NULL DEFAULT 1,
+    calendar_json     TEXT,
     UNIQUE(folder_id, uid)
 );
 
@@ -117,6 +118,39 @@ CREATE TABLE IF NOT EXISTS contacts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_contacts_rank ON contacts(use_count DESC, last_used_unix DESC);
+
+CREATE TABLE IF NOT EXISTS email_templates (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    subject         TEXT NOT NULL DEFAULT '',
+    body_html       TEXT NOT NULL DEFAULT '',
+    body_text       TEXT NOT NULL DEFAULT '',
+    updated_at_unix INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_rules (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    match_field     TEXT NOT NULL,
+    match_value     TEXT NOT NULL,
+    action_kind     TEXT NOT NULL,
+    created_at_unix INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_emails (
+    id              TEXT PRIMARY KEY,
+    account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    email_json      TEXT NOT NULL,
+    send_at_unix    INTEGER NOT NULL,
+    created_at_unix INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS snoozed_messages (
+    message_id   TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    wake_at_unix INTEGER NOT NULL
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     subject,
@@ -165,6 +199,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "body_loaded",
         "INTEGER NOT NULL DEFAULT 1",
     )?;
+    ensure_column(conn, "messages", "calendar_json", "TEXT")?;
     Ok(())
 }
 

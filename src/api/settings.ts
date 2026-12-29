@@ -14,6 +14,8 @@ export async function getAppSettings(): Promise<AppSettings> {
       remote_images_policy: "block",
       close_to_tray: true,
       notifications_enabled: true,
+      conversation_view: true,
+      launch_at_startup: false,
       gmail_client_id: "",
       gmail_client_secret: "",
       outlook_client_id: "",

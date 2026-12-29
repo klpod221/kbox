@@ -3,7 +3,7 @@
 
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import type { MessageDetail } from "../api/client";
+import type { Draft, MessageDetail } from "../api/client";
 import { getAppSettings, saveAppSettings } from "../api/settings";
 
 export type ActiveModal = "add_account" | "compose" | "settings" | null;
@@ -12,12 +12,22 @@ export type SettingsTab =
   | "general"
   | "accounts"
   | "credentials"
+  | "automation"
   | "shortcuts"
   | "about";
 
 export interface ComposeContext {
-  kind: "new" | "reply" | "reply_all" | "forward";
+  kind: "new" | "reply" | "reply_all" | "forward" | "draft";
   message?: MessageDetail;
+  draft?: Draft;
+}
+
+export interface ToastState {
+  open: boolean;
+  message: string;
+  variant: "default" | "success" | "danger";
+  actionLabel: string;
+  onAction: (() => void) | null;
 }
 
 export const useUiStore = defineStore("ui", () => {
@@ -28,6 +38,8 @@ export const useUiStore = defineStore("ui", () => {
   const remoteImagesPolicy = ref<"block" | "allow">("block");
   const closeToTray = ref(true);
   const notificationsEnabled = ref(true);
+  const conversationView = ref(true);
+  const launchAtStartup = ref(false);
   const gmailClientId = ref("");
   const gmailClientSecret = ref("");
   const outlookClientId = ref("");
@@ -48,6 +60,45 @@ export const useUiStore = defineStore("ui", () => {
   const syncing = ref(false);
   const syncStatus = ref("Idle");
   const syncError = ref("");
+
+  const toast = ref<ToastState>({
+    open: false,
+    message: "",
+    variant: "default",
+    actionLabel: "",
+    onAction: null,
+  });
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function showToast(
+    message: string,
+    opts?: {
+      variant?: "default" | "success" | "danger";
+      actionLabel?: string;
+      onAction?: () => void;
+      durationMs?: number;
+    },
+  ) {
+    if (toastTimer) clearTimeout(toastTimer);
+    toast.value = {
+      open: true,
+      message,
+      variant: opts?.variant ?? "default",
+      actionLabel: opts?.actionLabel ?? "",
+      onAction: opts?.onAction ?? null,
+    };
+    toastTimer = setTimeout(() => {
+      dismissToast();
+    }, opts?.durationMs ?? 3500);
+  }
+
+  function dismissToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toast.value.open = false;
+  }
 
   function applyAccent(hex: string) {
     accentHex.value = hex;
@@ -86,6 +137,8 @@ export const useUiStore = defineStore("ui", () => {
       settings.remote_images_policy === "allow" ? "allow" : "block";
     closeToTray.value = settings.close_to_tray;
     notificationsEnabled.value = settings.notifications_enabled;
+    conversationView.value = settings.conversation_view ?? true;
+    launchAtStartup.value = settings.launch_at_startup ?? false;
     gmailClientId.value = settings.gmail_client_id;
     gmailClientSecret.value = settings.gmail_client_secret;
     outlookClientId.value = settings.outlook_client_id;
@@ -101,6 +154,8 @@ export const useUiStore = defineStore("ui", () => {
       remote_images_policy: remoteImagesPolicy.value,
       close_to_tray: closeToTray.value,
       notifications_enabled: notificationsEnabled.value,
+      conversation_view: conversationView.value,
+      launch_at_startup: launchAtStartup.value,
       gmail_client_id: gmailClientId.value,
       gmail_client_secret: gmailClientSecret.value,
       outlook_client_id: outlookClientId.value,
@@ -121,6 +176,8 @@ export const useUiStore = defineStore("ui", () => {
     remoteImagesPolicy,
     closeToTray,
     notificationsEnabled,
+    conversationView,
+    launchAtStartup,
     gmailClientId,
     gmailClientSecret,
     outlookClientId,
@@ -138,6 +195,9 @@ export const useUiStore = defineStore("ui", () => {
     syncing,
     syncStatus,
     syncError,
+    toast,
+    showToast,
+    dismissToast,
     applyAccent,
     applyTheme,
     openCompose,

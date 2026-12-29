@@ -19,8 +19,10 @@ const accountsStore = useAccountsStore();
 const credentialsStore = useCredentialsStore();
 const uiStore = useUiStore();
 
+const nameDrafts = reactive<Record<string, string>>({});
 const signatureDrafts = reactive<Record<string, string>>({});
 const passwordDrafts = reactive<Record<string, string>>({});
+const savedNameId = ref<string | null>(null);
 const savedSigId = ref<string | null>(null);
 const savedPwId = ref<string | null>(null);
 const pwBusyId = ref<string | null>(null);
@@ -29,6 +31,7 @@ const pwError = reactive<Record<string, string>>({});
 onMounted(async () => {
   await credentialsStore.loadAll();
   for (const acc of accountsStore.accounts) {
+    nameDrafts[acc.id] = acc.display_name;
     signatureDrafts[acc.id] = acc.signature;
     passwordDrafts[acc.id] = "";
     pwError[acc.id] = "";
@@ -45,6 +48,14 @@ function credentialLabel(acc: Account): string {
     if (pw) return `Password: ${pw.name}`;
   }
   return acc.auth_kind === "imap_password" ? "App Password" : "OAuth2";
+}
+
+async function onSaveDisplayName(accountId: string) {
+  await accountsStore.saveDisplayName(accountId, nameDrafts[accountId] ?? "");
+  savedNameId.value = accountId;
+  setTimeout(() => {
+    if (savedNameId.value === accountId) savedNameId.value = null;
+  }, 1500);
 }
 
 async function onSaveSignature(accountId: string) {
@@ -130,6 +141,29 @@ async function onRemoveAccount(accountId: string) {
             <Trash2 class="w-3.5 h-3.5 text-[var(--k-danger-solid)]" />
           </template>
         </KConfirmButton>
+      </div>
+
+      <div class="flex flex-col gap-1.5 pt-2.5 border-t border-[var(--k-border-subtle)]">
+        <label class="text-[11px] font-medium text-[var(--k-text-muted)]">
+          Display Name
+        </label>
+        <div class="flex gap-2">
+          <KInput
+            v-model="nameDrafts[acc.id]"
+            placeholder="Your display name"
+            class="flex-1"
+          />
+          <KButton variant="secondary" size="sm" @click="onSaveDisplayName(acc.id)">
+            Save
+          </KButton>
+        </div>
+        <span
+          v-if="savedNameId === acc.id"
+          class="inline-flex items-center gap-1 text-[11px] text-[var(--k-success)]"
+        >
+          <CheckCircle2 class="w-3 h-3" />
+          Display name updated
+        </span>
       </div>
 
       <div

@@ -180,6 +180,7 @@ async function onSend() {
       attachments: attachments.value,
     });
     await mailStore.loadMessages();
+    uiStore.showToast("Message sent", { variant: "success" });
     emit("sent");
     emit("close");
   } catch (err) {

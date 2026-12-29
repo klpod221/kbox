@@ -2,9 +2,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
+import Image from "@tiptap/extension-image";
 import Underline from "@tiptap/extension-underline";
 import Link from "@tiptap/extension-link";
 import TextAlign from "@tiptap/extension-text-align";
@@ -17,6 +18,7 @@ import {
   Code,
   Heading1,
   Heading2,
+  ImagePlus,
   Italic,
   Link2,
   List,
@@ -48,6 +50,8 @@ const emit = defineEmits<{
   (e: "submit"): void;
 }>();
 
+const imageInputRef = ref<HTMLInputElement | null>(null);
+
 const editor = useEditor({
   content: props.modelValue,
   extensions: [
@@ -56,6 +60,10 @@ const editor = useEditor({
       underline: false,
     }),
     Underline,
+    Image.configure({
+      inline: false,
+      allowBase64: true,
+    }),
     Link.configure({
       openOnClick: false,
       autolink: true,
@@ -113,6 +121,25 @@ function setLink() {
     return;
   }
   ed.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+}
+
+function onPickImage(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    input.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const src = typeof reader.result === "string" ? reader.result : "";
+    if (src) {
+      editor.value?.chain().focus().setImage({ src }).run();
+    }
+  };
+  reader.readAsDataURL(file);
+  input.value = "";
 }
 
 function btnClass(active: boolean): string {
@@ -275,12 +302,27 @@ function btnClass(active: boolean): string {
       </button>
       <button
         type="button"
+        title="Insert image"
+        :class="btnClass(false)"
+        @click="imageInputRef?.click()"
+      >
+        <ImagePlus class="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
         title="Clear formatting"
         :class="btnClass(false)"
         @click="editor.chain().focus().clearNodes().unsetAllMarks().run()"
       >
         <RemoveFormatting class="w-3.5 h-3.5" />
       </button>
+      <input
+        ref="imageInputRef"
+        type="file"
+        accept="image/*"
+        class="hidden"
+        @change="onPickImage"
+      />
     </div>
 
     <EditorContent :editor="editor" class="flex-1 min-h-0 overflow-y-auto" />

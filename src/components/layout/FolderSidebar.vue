@@ -16,12 +16,46 @@ import {
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
-import type { FolderRole } from "../../api/client";
+import type { Folder as FolderModel, FolderRole } from "../../api/client";
+import KContextMenu, { type KContextMenuItemDef } from "../ui/KContextMenu.vue";
 import KKbd from "../ui/KKbd.vue";
 
 const accountsStore = useAccountsStore();
 const mailStore = useMailStore();
 const uiStore = useUiStore();
+
+function folderMenuItems(folder: FolderModel): KContextMenuItemDef[] {
+  const items: KContextMenuItemDef[] = [{ id: "sync", label: "Sync folder" }];
+  if (folder.unread_count > 0) {
+    items.push({ id: "mark_all_read", label: "Mark all as read" });
+  }
+  if (folder.role === "trash" || folder.role === "spam") {
+    items.push({
+      id: "empty",
+      label: folder.role === "trash" ? "Empty Trash" : "Empty Spam",
+      danger: true,
+      separatorBefore: true,
+    });
+  }
+  return items;
+}
+
+async function onFolderContext(actionId: string, folder: FolderModel) {
+  if (actionId === "sync") {
+    await accountsStore.syncFolder(folder.id);
+    uiStore.showToast(`Synced ${folder.display_name}`, { variant: "success" });
+  } else if (actionId === "mark_all_read") {
+    const count = await mailStore.markAllReadInFolder(folder.id);
+    uiStore.showToast(`Marked ${count} message${count === 1 ? "" : "s"} as read`, {
+      variant: "success",
+    });
+  } else if (actionId === "empty") {
+    const count = await mailStore.emptyFolderAction(folder.id);
+    uiStore.showToast(`Emptied ${folder.display_name} (${count})`, {
+      variant: "success",
+    });
+  }
+}
 
 async function onSync() {
   await accountsStore.syncActiveAccount();
@@ -94,29 +128,34 @@ function iconForRole(role: FolderRole) {
 
     <div class="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5">
       <template v-if="accountsStore.folders.length > 0">
-        <button
+        <KContextMenu
           v-for="folder in accountsStore.folders"
           :key="folder.id"
-          type="button"
-          class="w-full flex items-center justify-between gap-2 px-2.5 h-[var(--k-control-md)] rounded-[var(--k-radius-md)] text-[13px] cursor-pointer transition-colors"
-          :class="
-            accountsStore.activeFolderId === folder.id
-              ? 'bg-[var(--k-accent-bg)] text-[var(--k-text-primary)] font-medium border border-[var(--k-accent-border)]'
-              : 'text-[var(--k-text-secondary)] border border-transparent hover:bg-[var(--k-surface-hover)]'
-          "
-          @click="accountsStore.selectFolder(folder.id)"
+          :items="folderMenuItems(folder)"
+          @select="onFolderContext($event, folder)"
         >
-          <span class="flex items-center gap-2 min-w-0">
-            <component :is="iconForRole(folder.role)" class="w-4 h-4 shrink-0" />
-            <span class="truncate">{{ folder.display_name }}</span>
-          </span>
-          <span
-            v-if="folder.unread_count > 0"
-            class="text-[11px] font-semibold px-1.5 py-0.5 rounded-[var(--k-radius-sm)] bg-[var(--k-accent)] text-[var(--k-accent-contrast)] leading-none"
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-2 px-2.5 h-[var(--k-control-md)] rounded-[var(--k-radius-md)] text-[13px] cursor-pointer transition-colors"
+            :class="
+              accountsStore.activeFolderId === folder.id
+                ? 'bg-[var(--k-accent-bg)] text-[var(--k-text-primary)] font-medium border border-[var(--k-accent-border)]'
+                : 'text-[var(--k-text-secondary)] border border-transparent hover:bg-[var(--k-surface-hover)]'
+            "
+            @click="accountsStore.selectFolder(folder.id)"
           >
-            {{ folder.unread_count }}
-          </span>
-        </button>
+            <span class="flex items-center gap-2 min-w-0">
+              <component :is="iconForRole(folder.role)" class="w-4 h-4 shrink-0" />
+              <span class="truncate">{{ folder.display_name }}</span>
+            </span>
+            <span
+              v-if="folder.unread_count > 0"
+              class="text-[11px] font-semibold px-1.5 py-0.5 rounded-[var(--k-radius-sm)] bg-[var(--k-accent)] text-[var(--k-accent-contrast)] leading-none"
+            >
+              {{ folder.unread_count }}
+            </span>
+          </button>
+        </KContextMenu>
       </template>
 
       <div

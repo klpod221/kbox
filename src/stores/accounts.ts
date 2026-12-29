@@ -12,6 +12,7 @@ import {
   startOAuthAccount as apiStartOAuthAccount,
   syncAccount as apiSyncAccount,
   syncFolder as apiSyncFolder,
+  updateAccountDisplayName as apiUpdateAccountDisplayName,
   updateAccountPassword as apiUpdateAccountPassword,
   updateAccountSignature as apiUpdateAccountSignature,
 } from "../api/accounts";
@@ -121,6 +122,16 @@ export const useAccountsStore = defineStore("accounts", () => {
     }
   }
 
+  async function saveDisplayName(accountId: string, displayName: string) {
+    const trimmed = displayName.trim();
+    if (!trimmed) return;
+    await apiUpdateAccountDisplayName(accountId, trimmed);
+    const target = accounts.value.find((a) => a.id === accountId);
+    if (target) {
+      target.display_name = trimmed;
+    }
+  }
+
   async function updatePassword(accountId: string, password: string) {
     await apiUpdateAccountPassword(accountId, password);
   }
@@ -196,6 +207,7 @@ export const useAccountsStore = defineStore("accounts", () => {
     startOAuthAccount,
     deleteAccount,
     saveSignature,
+    saveDisplayName,
     updatePassword,
     syncActiveAccount,
     syncFolder,

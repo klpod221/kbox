@@ -376,6 +376,18 @@ pub fn update_account_signature(
 }
 
 #[tauri::command]
+pub fn update_account_display_name(
+    state: State<'_, AppState>,
+    account_id: String,
+    display_name: String,
+) -> Result<(), String> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store
+        .update_account_display_name(&account_id, &display_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn sync_account(
     app: AppHandle,
     state: State<'_, AppState>,

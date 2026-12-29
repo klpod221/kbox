@@ -10,17 +10,24 @@ use crate::imap::client::connect_imap;
 use crate::models::{Account, AccountSecret};
 
 /// Connects to `INBOX` and waits for push activity using RFC 2177 IMAP IDLE.
-/// Returns `Ok(true)` when new server data arrives, `Ok(false)` on normal timeout.
+/// Checks `mailbox.uid_next` right after `SELECT` so mail arriving before IDLE
+/// starts is detected immediately instead of waiting for the next event.
 pub async fn wait_for_inbox_activity(
     account: &Account,
     secret: &AccountSecret,
+    known_max_uid: u32,
     idle_timeout: Duration,
 ) -> Result<bool> {
     let mut session = connect_imap(account, secret).await?;
-    session
+    let mailbox = session
         .select("INBOX")
         .await
         .map_err(|e| KBoxError::Imap(format!("IMAP SELECT INBOX failed: {e}")))?;
+
+    if known_max_uid > 0 && mailbox.uid_next.is_some_and(|next| next > known_max_uid + 1) {
+        let _ = session.logout().await;
+        return Ok(true);
+    }
 
     let mut idle = session.idle();
     idle.init()

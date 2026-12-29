@@ -3,12 +3,26 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Loader2, Mail, Menu, Paperclip, Search, Star } from "lucide-vue-next";
+import { snoozeMessage } from "../../api/automation";
+import {
+  Archive,
+  CheckCheck,
+  Loader2,
+  Mail,
+  MailOpen,
+  Menu,
+  Paperclip,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from "lucide-vue-next";
 import { useViewport } from "../../composables/useViewport";
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
-import type { MessageSummary } from "../../api/client";
+import type { Draft, MessageSummary } from "../../api/client";
+import KBadge from "../ui/KBadge.vue";
 import KContextMenu, { type KContextMenuItemDef } from "../ui/KContextMenu.vue";
 import KInput from "../ui/KInput.vue";
 
@@ -16,6 +30,40 @@ const accountsStore = useAccountsStore();
 const mailStore = useMailStore();
 const uiStore = useUiStore();
 const { mode } = useViewport();
+
+const lastClickedIndex = ref<number | null>(null);
+const isDraftsFolder = computed(() => accountsStore.activeFolder?.role === "drafts");
+
+interface DisplayRow {
+  msg: MessageSummary;
+  threadCount: number;
+  hasUnread: boolean;
+}
+
+const displayRows = computed<DisplayRow[]>(() => {
+  if (!uiStore.conversationView || hasSearchFilter.value) {
+    return mailStore.messages.map((m) => ({
+      msg: m,
+      threadCount: 1,
+      hasUnread: !m.is_read,
+    }));
+  }
+  const map = new Map<string, DisplayRow>();
+  const ordered: DisplayRow[] = [];
+  for (const m of mailStore.messages) {
+    const key = m.thread_id || m.id;
+    const existing = map.get(key);
+    if (existing) {
+      existing.threadCount += 1;
+      if (!m.is_read) existing.hasUnread = true;
+    } else {
+      const row: DisplayRow = { msg: m, threadCount: 1, hasUnread: !m.is_read };
+      map.set(key, row);
+      ordered.push(row);
+    }
+  }
+  return ordered;
+});
 
 const scrollContainerRef = ref<HTMLElement | null>(null);
 const sentinelRef = ref<HTMLElement | null>(null);
@@ -66,6 +114,9 @@ watch(
   ],
   () => {
     void mailStore.loadMessages();
+    if (isDraftsFolder.value) {
+      void mailStore.loadDrafts();
+    }
   },
   { immediate: true },
 );
@@ -92,18 +143,51 @@ function menuItemsFor(msg: MessageSummary): KContextMenuItemDef[] {
   return [
     { id: "toggle_read", label: msg.is_read ? "Mark as unread" : "Mark as read" },
     { id: "toggle_star", label: msg.is_starred ? "Remove star" : "Add star" },
+    { id: "snooze_3h", label: "Snooze 3 hours", separatorBefore: true },
+    { id: "snooze_tomorrow", label: "Snooze until tomorrow" },
     { id: "archive", label: `Archive${suffix}`, separatorBefore: true },
     { id: "delete", label: `Delete${suffix}`, danger: true },
   ];
 }
 
-function onRowClick(event: MouseEvent, msg: MessageSummary) {
-  if (event.ctrlKey || event.metaKey) {
-    mailStore.toggleSelect(msg.id);
+function onRowClick(event: MouseEvent, msg: MessageSummary, index: number) {
+  if (event.shiftKey && lastClickedIndex.value !== null) {
+    mailStore.selectRange(lastClickedIndex.value, index);
     return;
   }
+  if (event.ctrlKey || event.metaKey) {
+    mailStore.toggleSelect(msg.id);
+    lastClickedIndex.value = index;
+    return;
+  }
+  lastClickedIndex.value = index;
   mailStore.clearSelection();
   void mailStore.selectMessage(msg.id);
+}
+
+function openDraft(draft: Draft) {
+  uiStore.openCompose({ kind: "draft", draft });
+}
+
+async function onBulkRead(isRead: boolean) {
+  const ids = [...mailStore.selectedIds];
+  await mailStore.bulkSetFlags(ids, isRead, null);
+  uiStore.showToast(
+    `Marked ${ids.length} message${ids.length === 1 ? "" : "s"} as ${isRead ? "read" : "unread"}`,
+  );
+  mailStore.clearSelection();
+}
+
+async function onBulkArchive() {
+  const ids = [...mailStore.selectedIds];
+  await mailStore.archiveMessagesAction(ids);
+  uiStore.showToast(`Archived ${ids.length} message${ids.length === 1 ? "" : "s"}`);
+}
+
+async function onBulkDelete() {
+  const ids = [...mailStore.selectedIds];
+  await mailStore.deleteMessagesAction(ids);
+  uiStore.showToast(`Deleted ${ids.length} message${ids.length === 1 ? "" : "s"}`);
 }
 
 async function onContextSelect(actionId: string, msg: MessageSummary) {
@@ -112,6 +196,16 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
     await mailStore.toggleRead(msg);
   } else if (actionId === "toggle_star") {
     await mailStore.toggleStar(msg);
+  } else if (actionId === "snooze_3h") {
+    const wake = Math.floor(Date.now() / 1000) + 3 * 3600;
+    await snoozeMessage(msg.id, wake);
+    uiStore.showToast("Snoozed for 3 hours", { variant: "success" });
+  } else if (actionId === "snooze_tomorrow") {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    await snoozeMessage(msg.id, Math.floor(d.getTime() / 1000));
+    uiStore.showToast("Snoozed until tomorrow 9:00 AM", { variant: "success" });
   } else if (actionId === "archive") {
     await mailStore.archiveMessagesAction(ids);
   } else if (actionId === "delete") {
@@ -187,61 +281,150 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
     </div>
 
     <div ref="scrollContainerRef" class="flex-1 overflow-y-auto">
-      <template v-if="mailStore.messages.length > 0">
+      <div
+        v-if="mailStore.selectedIds.length > 1"
+        class="px-3 py-1.5 bg-[var(--k-accent-bg)] border-b border-[var(--k-accent-border)] flex items-center justify-between gap-2 text-[12px]"
+      >
+        <span class="font-medium text-[var(--k-text-primary)]">
+          {{ mailStore.selectedIds.length }} selected
+        </span>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="w-6 h-6 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] hover:bg-[var(--k-surface-hover)] text-[var(--k-text-primary)] cursor-pointer"
+            title="Mark as read"
+            @click="onBulkRead(true)"
+          >
+            <CheckCheck class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="w-6 h-6 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] hover:bg-[var(--k-surface-hover)] text-[var(--k-text-primary)] cursor-pointer"
+            title="Mark as unread"
+            @click="onBulkRead(false)"
+          >
+            <MailOpen class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="w-6 h-6 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] hover:bg-[var(--k-surface-hover)] text-[var(--k-text-primary)] cursor-pointer"
+            title="Archive"
+            @click="onBulkArchive"
+          >
+            <Archive class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="w-6 h-6 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] hover:bg-[var(--k-surface-hover)] text-[var(--k-danger-solid)] cursor-pointer"
+            title="Delete"
+            @click="onBulkDelete"
+          >
+            <Trash2 class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="w-6 h-6 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] hover:bg-[var(--k-surface-hover)] text-[var(--k-text-muted)] cursor-pointer"
+            title="Clear selection"
+            @click="mailStore.clearSelection()"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <template v-if="isDraftsFolder && mailStore.drafts.length > 0 && !hasSearchFilter">
+        <div
+          v-for="draft in mailStore.drafts"
+          :key="draft.id"
+          class="px-3 py-2.5 border-b border-[var(--k-border-subtle)] cursor-pointer hover:bg-[var(--k-surface-hover)] transition-colors flex flex-col gap-1 select-none"
+          @click="openDraft(draft)"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <KBadge variant="accent">Local Draft</KBadge>
+              <span class="text-[12px] text-[var(--k-text-secondary)] truncate">
+                {{ draft.to.join(", ") || "No recipient" }}
+              </span>
+            </span>
+            <button
+              type="button"
+              class="p-0.5 text-[var(--k-text-dim)] hover:text-[var(--k-danger-solid)] cursor-pointer shrink-0"
+              title="Delete draft"
+              @click.stop="mailStore.removeDraft(draft.id)"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <span class="text-[12px] font-medium text-[var(--k-text-primary)] truncate">
+            {{ draft.subject || "(No subject)" }}
+          </span>
+          <p class="text-[11px] text-[var(--k-text-muted)] line-clamp-1 m-0">
+            {{ draft.body_text }}
+          </p>
+        </div>
+      </template>
+
+      <template v-if="displayRows.length > 0">
         <KContextMenu
-          v-for="msg in mailStore.messages"
-          :key="msg.id"
-          :items="menuItemsFor(msg)"
-          @select="onContextSelect($event, msg)"
+          v-for="(row, index) in displayRows"
+          :key="row.msg.id"
+          :items="menuItemsFor(row.msg)"
+          @select="onContextSelect($event, row.msg)"
         >
           <div
             class="px-3 py-2.5 border-b border-[var(--k-border-subtle)] cursor-pointer transition-colors flex flex-col gap-1 select-none"
             :class="
-              mailStore.selectedMessageId === msg.id || mailStore.selectedIds.includes(msg.id)
+              mailStore.selectedMessageId === row.msg.id || mailStore.selectedIds.includes(row.msg.id)
                 ? 'bg-[var(--k-accent-bg)]'
                 : 'hover:bg-[var(--k-surface-hover)]'
             "
-            @click="onRowClick($event, msg)"
+            @click="onRowClick($event, row.msg, index)"
           >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span
-                  v-if="!msg.is_read"
+                  v-if="row.hasUnread"
                   class="w-2 h-2 rounded-full bg-[var(--k-accent)] shrink-0"
                 />
                 <span
                   class="text-[13px] truncate"
-                  :class="msg.is_read ? 'text-[var(--k-text-secondary)]' : 'font-semibold text-[var(--k-text-primary)]'"
+                  :class="!row.hasUnread ? 'text-[var(--k-text-secondary)]' : 'font-semibold text-[var(--k-text-primary)]'"
                 >
-                  {{ msg.from_name || msg.from_addr }}
+                  {{ row.msg.from_name || row.msg.from_addr }}
+                </span>
+                <span
+                  v-if="row.threadCount > 1"
+                  class="text-[10px] font-medium px-1.5 py-0.5 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] text-[var(--k-text-muted)] leading-none shrink-0"
+                >
+                  {{ row.threadCount }}
                 </span>
               </div>
               <span class="text-[11px] text-[var(--k-text-dim)] shrink-0">
-                {{ formatDate(msg.date_unix) }}
+                {{ formatDate(row.msg.date_unix) }}
               </span>
             </div>
 
             <div class="flex items-center justify-between gap-2">
               <span
                 class="text-[12px] truncate"
-                :class="msg.is_read ? 'text-[var(--k-text-secondary)]' : 'font-medium text-[var(--k-text-primary)]'"
+                :class="!row.hasUnread ? 'text-[var(--k-text-secondary)]' : 'font-medium text-[var(--k-text-primary)]'"
               >
-                {{ msg.subject || "(No subject)" }}
+                {{ row.msg.subject || "(No subject)" }}
               </span>
               <div class="flex items-center gap-1 shrink-0">
                 <Paperclip
-                  v-if="msg.has_attachments"
+                  v-if="row.msg.has_attachments"
                   class="w-3.5 h-3.5 text-[var(--k-text-dim)]"
                 />
                 <button
                   type="button"
                   class="cursor-pointer p-0.5"
-                  @click.stop="mailStore.toggleStar(msg)"
+                  @click.stop="mailStore.toggleStar(row.msg)"
                 >
                   <Star
                     class="w-3.5 h-3.5"
                     :class="
-                      msg.is_starred
+                      row.msg.is_starred
                         ? 'fill-[var(--k-accent)] text-[var(--k-accent)]'
                         : 'text-[var(--k-text-dim)] hover:text-[var(--k-text-secondary)]'
                     "
@@ -251,7 +434,7 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
             </div>
 
             <p class="text-[12px] text-[var(--k-text-muted)] line-clamp-1 m-0">
-              {{ msg.snippet }}
+              {{ row.msg.snippet }}
             </p>
           </div>
         </KContextMenu>

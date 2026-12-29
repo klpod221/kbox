@@ -102,6 +102,18 @@ impl MailStore {
         Ok(())
     }
 
+    pub fn update_account_display_name(
+        &self,
+        account_id: &str,
+        display_name: &str,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE accounts SET display_name = ?1 WHERE id = ?2",
+            params![display_name.trim(), account_id],
+        )?;
+        Ok(())
+    }
+
     pub fn update_account_credential_link(
         &self,
         account_id: &str,

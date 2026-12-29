@@ -8,12 +8,14 @@ import {
   Keyboard,
   Palette,
   SlidersHorizontal,
+  Sparkles,
   Users,
 } from "lucide-vue-next";
 import { useUiStore, type SettingsTab } from "../../stores/ui";
 import AboutSettings from "../settings/AboutSettings.vue";
 import AccountsSettings from "../settings/AccountsSettings.vue";
 import AppearanceSettings from "../settings/AppearanceSettings.vue";
+import AutomationSettings from "../settings/AutomationSettings.vue";
 import CredentialsSettings from "../settings/CredentialsSettings.vue";
 import GeneralSettings from "../settings/GeneralSettings.vue";
 import ShortcutsSettings from "../settings/ShortcutsSettings.vue";
@@ -42,6 +44,7 @@ const navItems: NavItem[] = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "accounts", label: "Accounts", icon: Users },
   { id: "credentials", label: "Credentials & Vault", icon: KeyRound, dividerBefore: true },
+  { id: "automation", label: "Templates & Rules", icon: Sparkles },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
   { id: "about", label: "About", icon: Info, dividerBefore: true },
 ];
@@ -89,6 +92,7 @@ async function onSave() {
         <GeneralSettings v-else-if="uiStore.settingsTab === 'general'" />
         <AccountsSettings v-else-if="uiStore.settingsTab === 'accounts'" />
         <CredentialsSettings v-else-if="uiStore.settingsTab === 'credentials'" />
+        <AutomationSettings v-else-if="uiStore.settingsTab === 'automation'" />
         <ShortcutsSettings v-else-if="uiStore.settingsTab === 'shortcuts'" />
         <AboutSettings v-else />
       </div>

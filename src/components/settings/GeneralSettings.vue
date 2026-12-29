@@ -123,6 +123,24 @@ const syncWindowStr = computed({
       <div class="h-px bg-[var(--k-border-subtle)]" />
 
       <KSettingRow
+        label="Conversation threading"
+        description="Group related replies together in the message list and reader."
+      >
+        <KSwitch v-model="uiStore.conversationView" />
+      </KSettingRow>
+
+      <div class="h-px bg-[var(--k-border-subtle)]" />
+
+      <KSettingRow
+        label="Launch at startup"
+        description="Automatically start KBox when you sign in to your computer."
+      >
+        <KSwitch v-model="uiStore.launchAtStartup" />
+      </KSettingRow>
+
+      <div class="h-px bg-[var(--k-border-subtle)]" />
+
+      <KSettingRow
         label="Run in background"
         description="Keep KBox running in the system tray when the window is closed."
       >

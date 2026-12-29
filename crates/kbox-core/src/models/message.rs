@@ -59,6 +59,7 @@ pub struct MessageDetail {
     pub has_attachments: bool,
     pub raw_size: u64,
     pub body_loaded: bool,
+    pub calendar: Option<crate::ics::CalendarInvite>,
     pub attachments: Vec<AttachmentMeta>,
 }
 

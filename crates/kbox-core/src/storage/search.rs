@@ -157,6 +157,7 @@ mod tests {
                 has_attachments: true,
                 raw_size: 2048,
                 body_loaded: true,
+                calendar: None,
                 attachments: vec![],
             })
             .unwrap();
@@ -182,6 +183,7 @@ mod tests {
                 has_attachments: false,
                 raw_size: 1024,
                 body_loaded: true,
+                calendar: None,
                 attachments: vec![],
             })
             .unwrap();

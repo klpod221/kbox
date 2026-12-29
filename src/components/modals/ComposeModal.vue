@@ -4,6 +4,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
+  Clock,
+  FileText,
   Loader2,
   Maximize2,
   Minimize2,
@@ -15,8 +17,9 @@ import {
   X,
 } from "lucide-vue-next";
 import { searchContacts } from "../../api/accounts";
+import { listTemplates, scheduleEmail } from "../../api/automation";
 import { deleteDraft, saveDraft, sendEmail } from "../../api/compose";
-import type { Contact, OutgoingAttachment } from "../../api/client";
+import type { Contact, EmailTemplate, OutgoingAttachment } from "../../api/client";
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
@@ -53,6 +56,55 @@ const inReplyTo = ref<string | null>(null);
 const references = ref<string | null>(null);
 const attachments = ref<OutgoingAttachment[]>([]);
 const suggestions = ref<Contact[]>([]);
+const templates = ref<EmailTemplate[]>([]);
+const showTplMenu = ref(false);
+const showScheduleMenu = ref(false);
+
+async function openTemplates() {
+  showScheduleMenu.value = false;
+  showTplMenu.value = !showTplMenu.value;
+  if (showTplMenu.value) {
+    templates.value = await listTemplates();
+  }
+}
+
+function applyTemplate(tpl: EmailTemplate) {
+  if (!subject.value.trim() && tpl.subject) {
+    subject.value = tpl.subject;
+  }
+  bodyHtml.value = tpl.body_html || bodyHtml.value;
+  bodyText.value = tpl.body_text || bodyText.value;
+  showTplMenu.value = false;
+}
+
+async function onScheduleSend(hoursFromNow: number, label: string) {
+  errorMsg.value = "";
+  const accountId = accountsStore.activeAccountId;
+  if (!accountId || toList.value.length === 0) {
+    errorMsg.value = "At least one recipient is required.";
+    return;
+  }
+  showScheduleMenu.value = false;
+  const sendAt = Math.floor(Date.now() / 1000) + hoursFromNow * 3600;
+  await scheduleEmail(
+    accountId,
+    {
+      to: toList.value,
+      cc: ccList.value,
+      bcc: bccList.value,
+      subject: subject.value.trim(),
+      body_text: `${bodyText.value}${quotedText.value}`,
+      body_html: `${bodyHtml.value}${quotedHtml.value}`.trim() || null,
+      in_reply_to: inReplyTo.value,
+      references: references.value,
+      attachments: attachments.value,
+    },
+    sendAt,
+  );
+  if (draftId.value) await deleteDraft(draftId.value);
+  emit("update:open", false);
+  uiStore.showToast(`Scheduled to send ${label}`, { variant: "success" });
+}
 
 const contactSuggestions = computed<KTagSuggestion[]>(() =>
   suggestions.value.map((c) => ({
@@ -114,6 +166,22 @@ watch(
     showQuote.value = false;
 
     const ctx = uiStore.composeContext;
+    if (ctx?.kind === "draft" && ctx.draft) {
+      const d = ctx.draft;
+      draftId.value = d.id;
+      toList.value = [...d.to];
+      ccList.value = [...d.cc];
+      bccList.value = [...d.bcc];
+      showCcBcc.value = d.cc.length > 0 || d.bcc.length > 0;
+      subject.value = d.subject;
+      bodyText.value = d.body_text;
+      bodyHtml.value = d.body_html || (d.body_text ? `<p>${escapeHtml(d.body_text).replace(/\n/g, "<br>")}</p>` : "");
+      inReplyTo.value = d.in_reply_to;
+      references.value = d.references;
+      draftStatus.value = "Draft loaded";
+      return;
+    }
+
     const msg = ctx?.message;
     const sig = signatureHtml();
 
@@ -221,6 +289,7 @@ async function onDiscard() {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   if (draftId.value) {
     await deleteDraft(draftId.value);
+    await mailStore.loadDrafts();
   }
   emit("update:open", false);
 }
@@ -256,6 +325,8 @@ async function onSend() {
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
     if (draftId.value) await deleteDraft(draftId.value);
     emit("update:open", false);
+    uiStore.showToast("Message sent", { variant: "success" });
+    await mailStore.loadDrafts();
     await mailStore.loadMessages();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : String(err);
@@ -420,20 +491,78 @@ async function onSend() {
         <div
           class="px-3 py-2 border-t border-[var(--k-border-subtle)] bg-[var(--k-bg-tertiary)] flex items-center justify-between gap-2 shrink-0"
         >
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 relative">
             <KButton variant="ghost" size="sm" @click="fileInput?.click()">
               <Paperclip class="w-3.5 h-3.5" />
               <span>Attach</span>
             </KButton>
+            <KButton variant="ghost" size="sm" title="Insert template" @click="openTemplates">
+              <FileText class="w-3.5 h-3.5" />
+            </KButton>
+            <div
+              v-if="showTplMenu"
+              class="absolute left-0 bottom-full mb-1 z-[80] w-[220px] p-1 rounded-[var(--k-radius-md)] bg-[var(--k-bg-secondary)] border border-[var(--k-border-strong)] flex flex-col max-h-[200px] overflow-y-auto"
+            >
+              <span
+                v-if="templates.length === 0"
+                class="px-2.5 py-2 text-[11px] text-[var(--k-text-dim)]"
+              >
+                No templates yet
+              </span>
+              <button
+                v-for="tpl in templates"
+                :key="tpl.id"
+                type="button"
+                class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer truncate"
+                @click="applyTemplate(tpl)"
+              >
+                {{ tpl.name }}
+              </button>
+            </div>
             <span v-if="draftStatus" class="text-[11px] text-[var(--k-text-dim)]">
               {{ draftStatus }}
             </span>
           </div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 relative">
             <KButton variant="ghost" size="sm" :disabled="sending" @click="onDiscard">
               <Trash2 class="w-3.5 h-3.5" />
               <span>Discard</span>
             </KButton>
+            <KButton
+              variant="secondary"
+              size="sm"
+              :disabled="sending"
+              title="Schedule send"
+              @click="showTplMenu = false; showScheduleMenu = !showScheduleMenu"
+            >
+              <Clock class="w-3.5 h-3.5" />
+            </KButton>
+            <div
+              v-if="showScheduleMenu"
+              class="absolute right-0 bottom-full mb-1 z-[80] w-[160px] p-1 rounded-[var(--k-radius-md)] bg-[var(--k-bg-secondary)] border border-[var(--k-border-strong)] flex flex-col"
+            >
+              <button
+                type="button"
+                class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+                @click="onScheduleSend(1, 'in 1 hour')"
+              >
+                In 1 hour
+              </button>
+              <button
+                type="button"
+                class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+                @click="onScheduleSend(24, 'tomorrow')"
+              >
+                Tomorrow
+              </button>
+              <button
+                type="button"
+                class="text-left px-2.5 py-1.5 rounded-[var(--k-radius-sm)] text-[12px] hover:bg-[var(--k-accent-bg)] cursor-pointer"
+                @click="onScheduleSend(48, 'in 2 days')"
+              >
+                In 2 days
+              </button>
+            </div>
             <KButton variant="primary" size="sm" :disabled="sending" @click="onSend">
               <Loader2 v-if="sending" class="w-3.5 h-3.5 animate-spin" />
               <Send v-else class="w-3.5 h-3.5" />

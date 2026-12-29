@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use kbox_core::imap::{
     NewMessageNotice, backfill_folder_headers_with_progress, sync_account_with_progress,
-    wait_for_inbox_activity,
+    sync_inbox_new_messages, wait_for_inbox_activity,
 };
-use kbox_core::models::FolderRole;
+use kbox_core::models::{Account, AccountSecret, FolderRole};
 use kbox_core::storage::MailStore;
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
@@ -131,15 +131,75 @@ pub fn spawn_mail_monitor(app: AppHandle) {
     });
 }
 
+fn spawn_header_backfill(
+    app: AppHandle,
+    db_path: std::path::PathBuf,
+    account: Account,
+    secret: AccountSecret,
+    inbox_id: String,
+    window_days: u32,
+) {
+    tauri::async_runtime::spawn(async move {
+        // Delay slightly so startup sync & real-time IDLE connect first.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        for _ in 0..10 {
+            let Ok(bf_store) = MailStore::open(&db_path) else {
+                break;
+            };
+            match backfill_folder_headers_with_progress(
+                bf_store,
+                &account,
+                &secret,
+                &inbox_id,
+                window_days,
+                150,
+                |_| {},
+            )
+            .await
+            {
+                Ok((added, has_more)) => {
+                    if added > 0 {
+                        let _ = app.emit(
+                            "kbox:account-synced",
+                            AccountSyncedEvent {
+                                account_id: account.id.clone(),
+                                messages_added: added,
+                            },
+                        );
+                    }
+                    if !has_more || added == 0 {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[kbox-backfill] {}: {err}", account.email);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+}
+
 async fn run_account_watcher(app: AppHandle, account_id: String) {
     // Give the UI a moment to mount before starting background IDLE watchers.
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     let mut error_streak: u32 = 0;
-    let mut backfilled_once = false;
+    let mut initial_sync_done = false;
+    let mut backfill_spawned = false;
 
     loop {
-        let (account, had_messages_before, multi_account, fallback_secs, window_days, inbox_id, db_path) = {
+        let (
+            account,
+            had_messages_before,
+            multi_account,
+            fallback_secs,
+            window_days,
+            inbox_id,
+            known_max_uid,
+            db_path,
+        ) = {
             let state = app.state::<AppState>();
             let Ok(store) = state.store.lock() else {
                 tokio::time::sleep(Duration::from_secs(10)).await;
@@ -156,6 +216,10 @@ async fn run_account_watcher(app: AppHandle, account_id: String) {
                 .into_iter()
                 .find(|f| f.role == FolderRole::Inbox)
                 .map(|f| f.id);
+            let known_max_uid = inbox_id
+                .as_deref()
+                .and_then(|fid| store.max_uid_in_folder(fid).ok())
+                .unwrap_or(0);
             let interval = store
                 .get_setting("sync_interval_secs")
                 .ok()
@@ -175,6 +239,7 @@ async fn run_account_watcher(app: AppHandle, account_id: String) {
                 interval,
                 window,
                 inbox_id,
+                known_max_uid,
                 state.db_path().to_path_buf(),
             )
         };
@@ -190,75 +255,68 @@ async fn run_account_watcher(app: AppHandle, account_id: String) {
             }
         };
 
-        // Sync Inbox on entry / wake-up.
-        if let Ok(sync_store) = MailStore::open(&db_path)
-            && let Ok(report) =
-                sync_account_with_progress(sync_store, &account, &secret, 50, |_| {}).await
-        {
-            error_streak = 0;
-            let _ = app.emit(
-                "kbox:account-synced",
-                AccountSyncedEvent {
-                    account_id: account.id.clone(),
-                    messages_added: report.messages_added,
-                },
-            );
-            if had_messages_before && !report.new_notices.is_empty() {
-                send_new_mail_notification(
-                    &app,
-                    &account.email,
-                    multi_account,
-                    &report.new_notices,
-                );
+        // Use fast Inbox-only sync on IDLE wake-ups; full folder discovery only once on startup.
+        let mut latest_max_uid = known_max_uid;
+        if let Ok(sync_store) = MailStore::open(&db_path) {
+            let sync_outcome = if initial_sync_done
+                && let Some(ref fid) = inbox_id
+            {
+                sync_inbox_new_messages(sync_store, &account, &secret, fid, 50).await
+            } else {
+                sync_account_with_progress(sync_store, &account, &secret, 50, |_| {})
+                    .await
+                    .map(|report| (report.messages_added, report.new_notices))
+            };
+
+            match sync_outcome {
+                Ok((added, notices)) => {
+                    initial_sync_done = true;
+                    error_streak = 0;
+                    if let Some(ref fid) = inbox_id
+                        && let Ok(store) = app.state::<AppState>().store.lock()
+                    {
+                        latest_max_uid = store.max_uid_in_folder(fid).unwrap_or(known_max_uid);
+                    }
+                    let _ = app.emit(
+                        "kbox:account-synced",
+                        AccountSyncedEvent {
+                            account_id: account.id.clone(),
+                            messages_added: added,
+                        },
+                    );
+                    if had_messages_before && !notices.is_empty() {
+                        send_new_mail_notification(&app, &account.email, multi_account, &notices);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[kbox-sync] {}: {err}", account.email);
+                }
             }
         }
 
-        // Gentle background header backfill for the configured Sync Window.
-        if !backfilled_once
+        // Run header backfill in its own detached task so it NEVER blocks real-time IDLE.
+        if !backfill_spawned
             && let Some(ref fid) = inbox_id
         {
-            backfilled_once = true;
-            for _ in 0..10 {
-                let Ok(bf_store) = MailStore::open(&db_path) else {
-                    break;
-                };
-                match backfill_folder_headers_with_progress(
-                    bf_store,
-                    &account,
-                    &secret,
-                    fid,
-                    window_days,
-                    150,
-                    |_| {},
-                )
-                .await
-                {
-                    Ok((added, has_more)) => {
-                        if added > 0 {
-                            let _ = app.emit(
-                                "kbox:account-synced",
-                                AccountSyncedEvent {
-                                    account_id: account.id.clone(),
-                                    messages_added: added,
-                                },
-                            );
-                        }
-                        if !has_more || added == 0 {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
+            backfill_spawned = true;
+            spawn_header_backfill(
+                app.clone(),
+                db_path.clone(),
+                account.clone(),
+                secret.clone(),
+                fid.clone(),
+                window_days,
+            );
         }
 
         // Wait for real-time push via IMAP IDLE (RFC 2177).
-        match wait_for_inbox_activity(&account, &secret, IDLE_RENEW_DURATION).await {
+        match wait_for_inbox_activity(&account, &secret, latest_max_uid, IDLE_RENEW_DURATION).await
+        {
             Ok(_) => {
                 error_streak = 0;
             }
-            Err(_) => {
+            Err(err) => {
+                eprintln!("[kbox-idle] {}: {err}", account.email);
                 error_streak = error_streak.saturating_add(1);
                 let base = if fallback_secs == 0 {
                     60
@@ -270,4 +328,118 @@ async fn run_account_watcher(app: AppHandle, account_id: String) {
             }
         }
     }
+}
+
+/// Periodically dispatches due scheduled emails and wakes snoozed reminders.
+pub fn spawn_scheduler(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let now = chrono::Utc::now().timestamp();
+
+            let (due_scheduled, due_snoozed) = {
+                let state = app.state::<AppState>();
+                let Ok(store) = state.store.lock() else {
+                    continue;
+                };
+                let sched = store.take_due_scheduled_emails(now).unwrap_or_default();
+                let snoozed = store.take_due_snoozed_messages(now).unwrap_or_default();
+                (sched, snoozed)
+            };
+
+            for item in due_scheduled {
+                let Ok(email) =
+                    serde_json::from_str::<kbox_core::smtp::OutgoingEmail>(&item.email_json)
+                else {
+                    continue;
+                };
+                let (account, sent_folder) = {
+                    let state = app.state::<AppState>();
+                    let Ok(store) = state.store.lock() else {
+                        continue;
+                    };
+                    let acc = store
+                        .list_accounts()
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|a| a.id == item.account_id));
+                    let sent = store.list_folders(&item.account_id).ok().and_then(|fs| {
+                        fs.into_iter()
+                            .find(|f| f.role == FolderRole::Sent)
+                            .map(|f| f.remote_name)
+                    });
+                    (acc, sent)
+                };
+                let Some(account) = account else {
+                    continue;
+                };
+                let secret = {
+                    let state = app.state::<AppState>();
+                    state.ensure_fresh_secret(&account).await.ok()
+                };
+                let Some(secret) = secret else {
+                    continue;
+                };
+                if let Ok(raw) = kbox_core::smtp::send_email(&account, &secret, &email).await {
+                    if let Ok(store) = app.state::<AppState>().store.lock() {
+                        for addr in email.to.iter().chain(&email.cc).chain(&email.bcc) {
+                            let _ = store.upsert_contact(addr, "", 2, now);
+                        }
+                    }
+                    if account.provider != kbox_core::models::AccountProvider::Gmail
+                        && let Some(remote_name) = sent_folder
+                    {
+                        let _ =
+                            kbox_core::imap::append_to_sent(&account, &secret, &remote_name, &raw)
+                                .await;
+                    }
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title("Scheduled email sent")
+                        .body(&email.subject)
+                        .show();
+                    let _ = app.emit(
+                        "kbox:account-synced",
+                        AccountSyncedEvent {
+                            account_id: account.id,
+                            messages_added: 0,
+                        },
+                    );
+                }
+            }
+
+            for item in due_snoozed {
+                let subj = {
+                    let state = app.state::<AppState>();
+                    let Ok(store) = state.store.lock() else {
+                        continue;
+                    };
+                    let _ = store.set_message_flags(
+                        std::slice::from_ref(&item.message_id),
+                        Some(false),
+                        None,
+                    );
+                    store
+                        .get_message(&item.message_id)
+                        .ok()
+                        .flatten()
+                        .map(|m| m.subject)
+                        .unwrap_or_else(|| "(No subject)".to_string())
+                };
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("Snoozed email reminder")
+                    .body(subj)
+                    .show();
+                let _ = app.emit(
+                    "kbox:account-synced",
+                    AccountSyncedEvent {
+                        account_id: item.account_id,
+                        messages_added: 1,
+                    },
+                );
+            }
+        }
+    });
 }
