@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use kbox_core::models::{MessageDetail, MessageSummary, SearchQuery};
+use kbox_core::sanitize::{SanitizedHtml, sanitize_email_html};
 use tauri::State;
 
 use crate::state::AppState;
@@ -47,5 +48,31 @@ pub fn set_message_flags(
     let store = state.store.lock().map_err(|e| e.to_string())?;
     store
         .set_message_flags(&message_ids, is_read, is_starred)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn sanitize_html(raw_html: String, allow_remote_images: bool) -> SanitizedHtml {
+    sanitize_email_html(&raw_html, allow_remote_images)
+}
+
+#[tauri::command]
+pub fn delete_messages(
+    state: State<'_, AppState>,
+    message_ids: Vec<String>,
+) -> Result<(), String> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store.delete_messages(&message_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn move_messages(
+    state: State<'_, AppState>,
+    message_ids: Vec<String>,
+    target_folder_id: String,
+) -> Result<(), String> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store
+        .move_messages(&message_ids, &target_folder_id)
         .map_err(|e| e.to_string())
 }

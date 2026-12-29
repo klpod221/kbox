@@ -1,12 +1,17 @@
+<!-- Copyright (C) 2026 Bùi Thanh Xuân (klpod221) -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 <script setup lang="ts">
 export interface KInputProps {
   modelValue: string;
+  inputId?: string;
   type?: string;
   placeholder?: string;
   disabled?: boolean;
 }
 
 const props = withDefaults(defineProps<KInputProps>(), {
+  inputId: undefined,
   type: "text",
   placeholder: "",
   disabled: false,
@@ -28,6 +33,7 @@ function onInput(event: Event) {
   >
     <slot name="prefix" />
     <input
+      :id="props.inputId"
       :type="props.type"
       :value="props.modelValue"
       :placeholder="props.placeholder"

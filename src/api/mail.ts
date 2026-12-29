@@ -1,0 +1,62 @@
+// Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { invoke } from "@tauri-apps/api/core";
+import {
+  isTauriRuntime,
+  type MessageDetail,
+  type MessageSummary,
+  type SanitizedHtml,
+  type SearchQuery,
+} from "./client";
+
+export async function listMessages(
+  folderId: string,
+  limit = 100,
+  offset = 0,
+): Promise<MessageSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<MessageSummary[]>("list_messages", { folderId, limit, offset });
+}
+
+export async function getMessage(messageId: string): Promise<MessageDetail | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<MessageDetail | null>("get_message", { messageId });
+}
+
+export async function searchMessages(query: SearchQuery): Promise<MessageSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<MessageSummary[]>("search_messages", { query });
+}
+
+export async function setMessageFlags(
+  messageIds: string[],
+  isRead: boolean | null,
+  isStarred: boolean | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_message_flags", { messageIds, isRead, isStarred });
+}
+
+export async function sanitizeHtml(
+  rawHtml: string,
+  allowRemoteImages: boolean,
+): Promise<SanitizedHtml> {
+  if (!isTauriRuntime()) {
+    return { html: rawHtml, has_remote_images: false };
+  }
+  return invoke<SanitizedHtml>("sanitize_html", { rawHtml, allowRemoteImages });
+}
+
+export async function deleteMessages(messageIds: string[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_messages", { messageIds });
+}
+
+export async function moveMessages(
+  messageIds: string[],
+  targetFolderId: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("move_messages", { messageIds, targetFolderId });
+}

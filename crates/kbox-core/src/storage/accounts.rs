@@ -88,6 +88,14 @@ impl MailStore {
         Ok(())
     }
 
+    pub fn update_account_signature(&self, account_id: &str, signature: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE accounts SET signature = ?1 WHERE id = ?2",
+            params![signature, account_id],
+        )?;
+        Ok(())
+    }
+
     pub fn upsert_folder(&self, folder: &Folder) -> Result<()> {
         self.conn().execute(
             "INSERT INTO folders (

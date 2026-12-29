@@ -1,0 +1,19 @@
+name: Release KBox App
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: klpod221/.github/.github/workflows/tauri-release.yml@main
+    with:
+      app-name: KBox
+      node-version: "22"
+    secrets: inherit

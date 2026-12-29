@@ -1,10 +1,13 @@
+<!-- Copyright (C) 2026 Bùi Thanh Xuân (klpod221) -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 <script setup lang="ts">
 import { watch } from "vue";
 import { Mail, Paperclip, Search, Star } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
-import type { MessageSummary } from "../../api/tauri";
+import type { MessageSummary } from "../../api/client";
 import KContextMenu, { type KContextMenuItemDef } from "../ui/KContextMenu.vue";
 import KInput from "../ui/KInput.vue";
 
@@ -35,18 +38,43 @@ function formatDate(unix: number): string {
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+function targetIdsFor(msg: MessageSummary): string[] {
+  if (mailStore.selectedIds.includes(msg.id)) {
+    return [...mailStore.selectedIds];
+  }
+  return [msg.id];
+}
+
 function menuItemsFor(msg: MessageSummary): KContextMenuItemDef[] {
+  const count = targetIdsFor(msg).length;
+  const suffix = count > 1 ? ` (${count})` : "";
   return [
     { id: "toggle_read", label: msg.is_read ? "Mark as unread" : "Mark as read" },
     { id: "toggle_star", label: msg.is_starred ? "Remove star" : "Add star" },
+    { id: "archive", label: `Archive${suffix}`, separatorBefore: true },
+    { id: "delete", label: `Delete${suffix}`, danger: true },
   ];
 }
 
+function onRowClick(event: MouseEvent, msg: MessageSummary) {
+  if (event.ctrlKey || event.metaKey) {
+    mailStore.toggleSelect(msg.id);
+    return;
+  }
+  mailStore.clearSelection();
+  void mailStore.selectMessage(msg.id);
+}
+
 async function onContextSelect(actionId: string, msg: MessageSummary) {
+  const ids = targetIdsFor(msg);
   if (actionId === "toggle_read") {
     await mailStore.toggleRead(msg);
   } else if (actionId === "toggle_star") {
     await mailStore.toggleStar(msg);
+  } else if (actionId === "archive") {
+    await mailStore.archiveMessagesAction(ids);
+  } else if (actionId === "delete") {
+    await mailStore.deleteMessagesAction(ids);
   }
 }
 </script>
@@ -54,7 +82,11 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
 <template>
   <section class="h-full flex flex-col bg-[var(--k-bg-primary)]">
     <div class="p-3 border-b border-[var(--k-border-subtle)] flex flex-col gap-2">
-      <KInput v-model="uiStore.searchQuery" placeholder="Search messages (FTS5)...">
+      <KInput
+        v-model="uiStore.searchQuery"
+        input-id="kbox-search-input"
+        placeholder="Search messages..."
+      >
         <template #prefix>
           <Search class="w-4 h-4 text-[var(--k-text-dim)] shrink-0" />
         </template>
@@ -109,13 +141,13 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
           @select="onContextSelect($event, msg)"
         >
           <div
-            class="px-3 py-2.5 border-b border-[var(--k-border-subtle)] cursor-pointer transition-colors flex flex-col gap-1"
+            class="px-3 py-2.5 border-b border-[var(--k-border-subtle)] cursor-pointer transition-colors flex flex-col gap-1 select-none"
             :class="
-              mailStore.selectedMessageId === msg.id
+              mailStore.selectedMessageId === msg.id || mailStore.selectedIds.includes(msg.id)
                 ? 'bg-[var(--k-accent-bg)]'
                 : 'hover:bg-[var(--k-surface-hover)]'
             "
-            @click="mailStore.selectMessage(msg.id)"
+            @click="onRowClick($event, msg)"
           >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">

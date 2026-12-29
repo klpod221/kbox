@@ -1,0 +1,38 @@
+// Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime, type AppSettings, type UpdateInfo } from "./client";
+
+export async function getAppSettings(): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    return {
+      theme: "dark",
+      sync_interval_secs: 180,
+      remote_images_policy: "block",
+      gmail_client_id: "",
+      outlook_client_id: "",
+    };
+  }
+  return invoke<AppSettings>("get_app_settings");
+}
+
+export async function saveAppSettings(settings: AppSettings): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("save_app_settings", { settings });
+}
+
+export async function checkForUpdates(): Promise<UpdateInfo> {
+  if (!isTauriRuntime()) {
+    throw new Error("Update check requires the KBox desktop app.");
+  }
+  return invoke<UpdateInfo>("check_for_updates");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await invoke("open_external_url", { url });
+}

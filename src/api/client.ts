@@ -1,0 +1,196 @@
+// Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+export type AuthKind = "imap_password" | "oauth2_gmail" | "oauth2_outlook";
+export type OAuthProvider = "gmail" | "outlook";
+export type AccountProvider =
+  | "gmail"
+  | "outlook"
+  | "icloud"
+  | "fastmail"
+  | "zoho"
+  | "proton_bridge"
+  | "custom";
+export type FolderRole =
+  | "inbox"
+  | "sent"
+  | "drafts"
+  | "archive"
+  | "spam"
+  | "trash"
+  | "custom";
+
+export interface ProviderPreset {
+  provider: AccountProvider;
+  label: string;
+  imap_host: string;
+  imap_port: number;
+  imap_tls: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: boolean;
+  supports_oauth2: boolean;
+  default_auth_kind: AuthKind;
+}
+
+export interface Account {
+  id: string;
+  email: string;
+  display_name: string;
+  provider: AccountProvider;
+  auth_kind: AuthKind;
+  imap_host: string;
+  imap_port: number;
+  imap_tls: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: boolean;
+  signature: string;
+  created_at_unix: number;
+}
+
+export interface AddImapAccountInput {
+  email: string;
+  display_name: string;
+  provider: AccountProvider;
+  imap_host: string;
+  imap_port: number;
+  imap_tls: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: boolean;
+  password: string;
+}
+
+export interface StartOAuthAccountInput {
+  email: string;
+  display_name: string;
+  provider: OAuthProvider;
+  client_id: string;
+  client_secret?: string;
+}
+
+export interface SyncReport {
+  folders_synced: number;
+  messages_added: number;
+}
+
+export interface Folder {
+  id: string;
+  account_id: string;
+  remote_name: string;
+  display_name: string;
+  role: FolderRole;
+  uid_validity: number;
+  unread_count: number;
+  total_count: number;
+}
+
+export interface EmailAddress {
+  name: string;
+  address: string;
+}
+
+export interface AttachmentMeta {
+  id: string;
+  message_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  content_id: string | null;
+}
+
+export interface MessageSummary {
+  id: string;
+  account_id: string;
+  folder_id: string;
+  uid: number;
+  message_id_header: string;
+  thread_id: string;
+  subject: string;
+  from_name: string;
+  from_addr: string;
+  date_unix: number;
+  snippet: string;
+  is_read: boolean;
+  is_starred: boolean;
+  has_attachments: boolean;
+}
+
+export interface MessageDetail extends MessageSummary {
+  to: EmailAddress[];
+  cc: EmailAddress[];
+  body_text: string;
+  body_html: string | null;
+  raw_size: number;
+  attachments: AttachmentMeta[];
+}
+
+export interface SearchQuery {
+  text: string;
+  account_id: string | null;
+  folder_id: string | null;
+  unread_only: boolean;
+  starred_only: boolean;
+  has_attachments: boolean;
+  limit: number;
+  offset: number;
+}
+
+export interface AppSettings {
+  theme: "dark" | "light";
+  sync_interval_secs: number;
+  remote_images_policy: "block" | "allow";
+  gmail_client_id: string;
+  outlook_client_id: string;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  notes: string | null;
+  pubDate: string | null;
+}
+
+export interface SanitizedHtml {
+  html: string;
+  has_remote_images: boolean;
+}
+
+export interface Draft {
+  id: string;
+  account_id: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body_text: string;
+  body_html: string | null;
+  in_reply_to: string | null;
+  references: string | null;
+  updated_at_unix: number;
+}
+
+export interface OutgoingAttachment {
+  filename: string;
+  content_type: string;
+  data: number[];
+}
+
+export interface OutgoingEmail {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body_text: string;
+  body_html: string | null;
+  in_reply_to: string | null;
+  references: string | null;
+  attachments: OutgoingAttachment[];
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}

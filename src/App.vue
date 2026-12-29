@@ -1,23 +1,39 @@
+<!-- Copyright (C) 2026 Bùi Thanh Xuân (klpod221) -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { onMounted, onUnmounted } from "vue";
 import { TooltipProvider } from "reka-ui";
 import AccountRail from "./components/layout/AccountRail.vue";
 import FolderSidebar from "./components/layout/FolderSidebar.vue";
 import MessageList from "./components/layout/MessageList.vue";
 import MessageReader from "./components/layout/MessageReader.vue";
 import StatusBar from "./components/layout/StatusBar.vue";
-import KModal from "./components/ui/KModal.vue";
+import AddAccountModal from "./components/modals/AddAccountModal.vue";
+import ComposeModal from "./components/modals/ComposeModal.vue";
+import SettingsModal from "./components/modals/SettingsModal.vue";
 import KSplitPane from "./components/ui/KSplitPane.vue";
-import KButton from "./components/ui/KButton.vue";
+import { installAutoSync } from "./services/autoSync";
+import { installShortcuts } from "./services/shortcuts";
 import { useAccountsStore } from "./stores/accounts";
 import { useUiStore } from "./stores/ui";
 
 const accountsStore = useAccountsStore();
 const uiStore = useUiStore();
+let cleanupShortcuts: (() => void) | null = null;
+let cleanupAutoSync: (() => void) | null = null;
 
 onMounted(async () => {
   await uiStore.loadSettings();
+  await accountsStore.loadPresets();
   await accountsStore.loadAccounts();
+  cleanupShortcuts = installShortcuts();
+  cleanupAutoSync = installAutoSync();
+});
+
+onUnmounted(() => {
+  cleanupShortcuts?.();
+  cleanupAutoSync?.();
 });
 </script>
 
@@ -55,49 +71,19 @@ onMounted(async () => {
       <StatusBar />
     </div>
 
-    <KModal
+    <AddAccountModal
       :open="uiStore.activeModal === 'add_account'"
-      title="Add Email Account"
-      description="IMAP/SMTP & OAuth2 PKCE (Gmail & Outlook) will be wired in Milestone 2."
       @update:open="(v) => (uiStore.activeModal = v ? 'add_account' : null)"
-    >
-      <p class="text-[13px] text-[var(--k-text-secondary)] m-0">
-        Foundation scaffold is ready. Proceed to Milestone 2 to connect Gmail, Outlook, iCloud, Fastmail, Zoho, Proton Bridge, or custom IMAP/SMTP servers.
-      </p>
-      <template #footer>
-        <KButton variant="primary" @click="uiStore.activeModal = null">Got it</KButton>
-      </template>
-    </KModal>
+    />
 
-    <KModal
+    <ComposeModal
       :open="uiStore.activeModal === 'compose'"
-      title="New Message"
-      description="Full composer with attachments and draft auto-save arrives in Milestone 3."
       @update:open="(v) => (uiStore.activeModal = v ? 'compose' : null)"
-    >
-      <p class="text-[13px] text-[var(--k-text-secondary)] m-0">
-        Composer UI placeholder for Milestone 1 preview.
-      </p>
-      <template #footer>
-        <KButton variant="secondary" @click="uiStore.activeModal = null">Close</KButton>
-      </template>
-    </KModal>
+    />
 
-    <KModal
+    <SettingsModal
       :open="uiStore.activeModal === 'settings'"
-      title="Settings"
-      description="Appearance and sync preferences."
       @update:open="(v) => (uiStore.activeModal = v ? 'settings' : null)"
-    >
-      <div class="flex items-center justify-between py-2">
-        <span class="text-[13px] text-[var(--k-text-primary)]">Theme</span>
-        <KButton variant="secondary" size="sm" @click="uiStore.toggleTheme">
-          Switch to {{ uiStore.theme === "dark" ? "Light" : "Dark" }}
-        </KButton>
-      </div>
-      <template #footer>
-        <KButton variant="primary" @click="uiStore.activeModal = null">Done</KButton>
-      </template>
-    </KModal>
+    />
   </TooltipProvider>
 </template>

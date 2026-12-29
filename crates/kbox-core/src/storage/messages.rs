@@ -217,4 +217,94 @@ impl MailStore {
         }
         Ok(())
     }
+
+    pub fn max_uid_in_folder(&self, folder_id: &str) -> Result<u32> {
+        let max_uid: Option<u32> = self.conn().query_row(
+            "SELECT MAX(uid) FROM messages WHERE folder_id = ?1",
+            params![folder_id],
+            |row| row.get(0),
+        )?;
+        Ok(max_uid.unwrap_or(0))
+    }
+
+    pub fn save_attachments(&self, attachments: &[AttachmentMeta]) -> Result<()> {
+        for att in attachments {
+            self.conn().execute(
+                "INSERT INTO attachments (id, message_id, filename, content_type, size_bytes, content_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                     filename = excluded.filename,
+                     content_type = excluded.content_type,
+                     size_bytes = excluded.size_bytes,
+                     content_id = excluded.content_id",
+                params![
+                    att.id,
+                    att.message_id,
+                    att.filename,
+                    att.content_type,
+                    att.size_bytes as i64,
+                    att.content_id,
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_messages(&self, message_ids: &[String]) -> Result<()> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let mut affected_folders = Vec::new();
+        for id in message_ids {
+            let folder_id: Option<String> = self
+                .conn()
+                .query_row(
+                    "SELECT folder_id FROM messages WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(fid) = folder_id {
+                self.conn()
+                    .execute("DELETE FROM messages WHERE id = ?1", params![id])?;
+                if !affected_folders.contains(&fid) {
+                    affected_folders.push(fid);
+                }
+            }
+        }
+        for folder_id in affected_folders {
+            self.refresh_folder_counts(&folder_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn move_messages(&self, message_ids: &[String], target_folder_id: &str) -> Result<()> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let mut affected_folders = vec![target_folder_id.to_string()];
+        for id in message_ids {
+            let source_folder: Option<String> = self
+                .conn()
+                .query_row(
+                    "SELECT folder_id FROM messages WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(src) = source_folder {
+                self.conn().execute(
+                    "UPDATE messages SET folder_id = ?1 WHERE id = ?2",
+                    params![target_folder_id, id],
+                )?;
+                if !affected_folders.contains(&src) {
+                    affected_folders.push(src);
+                }
+            }
+        }
+        for folder_id in affected_folders {
+            self.refresh_folder_counts(&folder_id)?;
+        }
+        Ok(())
+    }
 }

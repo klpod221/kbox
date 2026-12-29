@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod error;
+pub mod imap;
 pub mod models;
+pub mod oauth;
+pub mod presets;
+pub mod sanitize;
+pub mod smtp;
 pub mod storage;
 pub mod vault;

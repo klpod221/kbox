@@ -1,0 +1,204 @@
+// Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use mail_parser::{Addr, MessageParser, MimeHeaders};
+use uuid::Uuid;
+
+use crate::error::{KBoxError, Result};
+use crate::models::{AttachmentMeta, EmailAddress, FolderRole, MessageDetail};
+
+pub fn detect_folder_role(remote_name: &str, attrs: &[String]) -> FolderRole {
+    for attr in attrs {
+        match attr.to_ascii_lowercase().as_str() {
+            "\\inbox" => return FolderRole::Inbox,
+            "\\sent" => return FolderRole::Sent,
+            "\\drafts" => return FolderRole::Drafts,
+            "\\archive" | "\\all" => return FolderRole::Archive,
+            "\\junk" | "\\spam" => return FolderRole::Spam,
+            "\\trash" | "\\bin" => return FolderRole::Trash,
+            _ => {}
+        }
+    }
+    let lower = remote_name.to_ascii_lowercase();
+    if lower == "inbox" {
+        FolderRole::Inbox
+    } else if lower.contains("sent") {
+        FolderRole::Sent
+    } else if lower.contains("draft") {
+        FolderRole::Drafts
+    } else if lower.contains("archive") {
+        FolderRole::Archive
+    } else if lower.contains("spam") || lower.contains("junk") {
+        FolderRole::Spam
+    } else if lower.contains("trash") || lower.contains("deleted") {
+        FolderRole::Trash
+    } else {
+        FolderRole::Custom
+    }
+}
+
+fn map_addresses(list: Option<&[Addr<'_>]>) -> Vec<EmailAddress> {
+    let Some(addrs) = list else {
+        return Vec::new();
+    };
+    addrs
+        .iter()
+        .filter_map(|a| {
+            let address = a.address()?.to_string();
+            let name = a.name().unwrap_or("").to_string();
+            Some(EmailAddress { name, address })
+        })
+        .collect()
+}
+
+fn build_snippet(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let truncated: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        format!("{truncated}...")
+    } else {
+        truncated
+    }
+}
+
+pub fn parse_raw_message(
+    account_id: &str,
+    folder_id: &str,
+    uid: u32,
+    is_read: bool,
+    is_starred: bool,
+    raw: &[u8],
+) -> Result<MessageDetail> {
+    let parsed = MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| KBoxError::Imap("failed to parse RFC5322 message".into()))?;
+
+    let msg_id = format!("{folder_id}:{uid}");
+    let message_id_header = parsed.message_id().unwrap_or("").to_string();
+    let thread_id = parsed
+        .in_reply_to()
+        .as_text()
+        .or_else(|| parsed.message_id())
+        .unwrap_or(&msg_id)
+        .to_string();
+
+    let from_list = map_addresses(parsed.from().and_then(|a| a.as_list()));
+    let (from_name, from_addr) = from_list
+        .first()
+        .map(|a| (a.name.clone(), a.address.clone()))
+        .unwrap_or_default();
+
+    let to = map_addresses(parsed.to().and_then(|a| a.as_list()));
+    let cc = map_addresses(parsed.cc().and_then(|a| a.as_list()));
+    let subject = parsed.subject().unwrap_or("").to_string();
+    let date_unix = parsed.date().map(|d| d.to_timestamp()).unwrap_or(0);
+
+    let body_text = parsed
+        .body_text(0)
+        .map(|c| c.into_owned())
+        .unwrap_or_default();
+    let body_html = parsed.body_html(0).map(|c| c.into_owned());
+    let snippet = build_snippet(if !body_text.is_empty() {
+        &body_text
+    } else {
+        body_html.as_deref().unwrap_or("")
+    });
+
+    let attachments: Vec<AttachmentMeta> = parsed
+        .attachments()
+        .map(|att| AttachmentMeta {
+            id: Uuid::new_v4().to_string(),
+            message_id: msg_id.clone(),
+            filename: att
+                .attachment_name()
+                .unwrap_or("attachment")
+                .to_string(),
+            content_type: att
+                .content_type()
+                .map(|ct| match ct.subtype() {
+                    Some(sub) => format!("{}/{sub}", ct.ctype()),
+                    None => ct.ctype().to_string(),
+                })
+                .unwrap_or_else(|| "application/octet-stream".to_string()),
+            size_bytes: att.contents().len() as u64,
+            content_id: att.content_id().map(str::to_string),
+        })
+        .collect();
+
+    Ok(MessageDetail {
+        id: msg_id,
+        account_id: account_id.to_string(),
+        folder_id: folder_id.to_string(),
+        uid,
+        message_id_header,
+        thread_id,
+        subject,
+        from_name,
+        from_addr,
+        to,
+        cc,
+        date_unix,
+        snippet,
+        body_text,
+        body_html,
+        is_read,
+        is_starred,
+        has_attachments: !attachments.is_empty(),
+        raw_size: raw.len() as u64,
+        attachments,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_multipart_message_with_attachment_and_reply_header() {
+        let raw = concat!(
+            "From: Alice <alice@example.com>\r\n",
+            "To: Bob <bob@example.com>\r\n",
+            "Subject: Project Update\r\n",
+            "Message-ID: <msg-2@example.com>\r\n",
+            "In-Reply-To: <msg-1@example.com>\r\n",
+            "Date: Mon, 29 Dec 2026 09:00:00 +0000\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"bnd\"\r\n",
+            "\r\n",
+            "--bnd\r\n",
+            "Content-Type: multipart/alternative; boundary=\"alt\"\r\n",
+            "\r\n",
+            "--alt\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "\r\n",
+            "Hello Bob, see attached.\r\n",
+            "--alt\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p>Hello <b>Bob</b>, see attached.</p>\r\n",
+            "--alt--\r\n",
+            "--bnd\r\n",
+            "Content-Type: text/plain; name=\"notes.txt\"\r\n",
+            "Content-Disposition: attachment; filename=\"notes.txt\"\r\n",
+            "\r\n",
+            "sample attachment bytes\r\n",
+            "--bnd--\r\n"
+        );
+
+        let detail = parse_raw_message("acc-1", "fld-1", 42, false, true, raw.as_bytes()).unwrap();
+        assert_eq!(detail.uid, 42);
+        assert_eq!(detail.subject, "Project Update");
+        assert_eq!(detail.from_name, "Alice");
+        assert_eq!(detail.from_addr, "alice@example.com");
+        assert_eq!(detail.to.len(), 1);
+        assert_eq!(detail.thread_id, "msg-1@example.com");
+        assert!(detail.body_text.contains("Hello Bob"));
+        assert!(detail.body_html.as_deref().unwrap_or("").contains("<b>Bob</b>"));
+        assert!(detail.has_attachments);
+        assert_eq!(detail.attachments.len(), 1);
+        assert_eq!(detail.attachments[0].filename, "notes.txt");
+        assert!(!detail.is_read);
+        assert!(detail.is_starred);
+    }
+}

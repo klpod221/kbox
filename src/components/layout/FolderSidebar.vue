@@ -1,21 +1,32 @@
+<!-- Copyright (C) 2026 Bùi Thanh Xuân (klpod221) -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 <script setup lang="ts">
 import {
   Archive,
   FileEdit,
   Folder,
   Inbox,
+  RefreshCw,
   Send,
   ShieldAlert,
   SquarePen,
   Trash2,
 } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
+import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
-import type { FolderRole } from "../../api/tauri";
+import type { FolderRole } from "../../api/client";
 import KButton from "../ui/KButton.vue";
 
 const accountsStore = useAccountsStore();
+const mailStore = useMailStore();
 const uiStore = useUiStore();
+
+async function onSync() {
+  await accountsStore.syncActiveAccount();
+  await mailStore.loadMessages();
+}
 
 function iconForRole(role: FolderRole) {
   switch (role) {
@@ -44,8 +55,18 @@ function iconForRole(role: FolderRole) {
         <span class="text-[13px] font-semibold truncate text-[var(--k-text-primary)]">
           {{ accountsStore.activeAccount?.display_name ?? "KBox Mail" }}
         </span>
+        <button
+          v-if="accountsStore.activeAccount"
+          type="button"
+          class="w-6 h-6 shrink-0 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] text-[var(--k-text-muted)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer disabled:opacity-50"
+          :disabled="uiStore.syncing"
+          title="Sync account"
+          @click="onSync"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="uiStore.syncing ? 'animate-spin' : ''" />
+        </button>
       </div>
-      <KButton variant="primary" class="w-full" @click="uiStore.activeModal = 'compose'">
+      <KButton variant="primary" class="w-full" @click="uiStore.openCompose({ kind: 'new' })">
         <SquarePen class="w-4 h-4" />
         <span>Compose</span>
       </KButton>

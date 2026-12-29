@@ -9,6 +9,14 @@ pub enum KBoxError {
     Db(#[from] rusqlite::Error),
     #[error("vault error: {0}")]
     Vault(#[from] klpod221_vault::VaultError),
+    #[error("oauth error: {0}")]
+    OAuth(String),
+    #[error("imap error: {0}")]
+    Imap(String),
+    #[error("smtp error: {0}")]
+    Smtp(String),
+    #[error("http error: {0}")]
+    Http(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("invalid input: {0}")]

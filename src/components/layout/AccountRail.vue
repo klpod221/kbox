@@ -1,3 +1,6 @@
+<!-- Copyright (C) 2026 Bùi Thanh Xuân (klpod221) -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 <script setup lang="ts">
 import { Moon, Plus, Settings, Sun } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
