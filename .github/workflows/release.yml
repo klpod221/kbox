@@ -16,4 +16,8 @@ jobs:
     with:
       app-name: KBox
       node-version: "22"
+      bin-name: kbox
+      flatpak-app-id: com.klpod221.KBox
+      enable-aur: true
+      aur-repos: '["kbox","kbox-bin"]'
     secrets: inherit

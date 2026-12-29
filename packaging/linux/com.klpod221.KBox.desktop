@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=KBox
+Comment=Modern Local-First Desktop Mail Client in the klpod221 ecosystem
+Exec=kbox
+Icon=com.klpod221.KBox
+Terminal=false
+Type=Application
+Categories=Network;Email;
+StartupWMClass=com.klpod221.KBox
+Keywords=mail;email;imap;smtp;gmail;outlook;client;

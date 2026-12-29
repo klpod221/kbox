@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.klpod221.KBox</id>
+  <name>KBox</name>
+  <summary>Modern Local-First Desktop Mail Client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="com.klpod221">
+    <name>Bùi Thanh Xuân (klpod221)</name>
+  </developer>
+  <description>
+    <p>
+      KBox is a fast, calm, local-first desktop mail client built with Tauri v2,
+      Vue 3, and Rust, featuring multi-account IMAP/SMTP and OAuth2 PKCE,
+      encrypted credential storage, SQLite FTS5 instant search, and safe HTML
+      email rendering.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.klpod221.KBox.desktop</launchable>
+  <url type="homepage">https://github.com/klpod221/kbox</url>
+  <url type="bugtracker">https://github.com/klpod221/kbox/issues</url>
+  <content_rating type="oars-1.1" />
+  <categories>
+    <category>Network</category>
+    <category>Email</category>
+  </categories>
+  <provides>
+    <binary>kbox</binary>
+  </provides>
+  <releases>
+    <release version="@VERSION@" date="@DATE@" />
+  </releases>
+</component>

@@ -45,8 +45,8 @@ function initials(name: string, email: string): string {
           :class="
             account.avatar_url && !failedAvatars[account.id]
               ? accountsStore.activeAccountId === account.id
-                ? 'ring-2 ring-[var(--k-accent)] border-[var(--k-accent)] bg-[var(--k-bg-tertiary)]'
-                : 'border-[var(--k-border-subtle)] bg-[var(--k-bg-tertiary)] hover:border-[var(--k-border-strong)]'
+                ? 'p-[2px] border-[var(--k-accent)] bg-[var(--k-bg-quaternary)]'
+                : 'p-[2px] border-[var(--k-border-subtle)] bg-[var(--k-bg-quaternary)] hover:border-[var(--k-border-strong)]'
               : accountsStore.activeAccountId === account.id
                 ? 'bg-[var(--k-accent)] text-[var(--k-accent-contrast)] border-[var(--k-accent)]'
                 : 'bg-[var(--k-bg-tertiary)] text-[var(--k-text-secondary)] border-[var(--k-border-subtle)] hover:bg-[var(--k-surface-hover)]'
@@ -57,7 +57,7 @@ function initials(name: string, email: string): string {
             v-if="account.avatar_url && !failedAvatars[account.id]"
             :src="account.avatar_url"
             :alt="account.display_name || account.email"
-            class="w-full h-full object-cover"
+            class="w-full h-full object-cover rounded-[calc(var(--k-radius-md)-2px)]"
             @error="failedAvatars[account.id] = true"
           />
           <template v-else>

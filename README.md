@@ -48,26 +48,34 @@
 - **OAuth2 PKCE (S256)** with local loopback callback (`127.0.0.1`) and automatic token refresh for **Gmail** and **Outlook / Microsoft 365** (supports custom Client IDs in **Settings → OAuth**)
 - **App Password / IMAP + SMTP** authentication with inline **Test Connection** before saving
 - **Pure-Rust TLS** (`rustls` / `aws_lc_rs`) — no system OpenSSL dependency required, plus plain localhost support for Proton Mail Bridge
-- **Incremental `UID` sync** with configurable background auto-sync intervals (`Manual`, `1m`, `3m`, `5m`, `15m`)
-- **SMTP send** with attachments, `In-Reply-To` / `References` threading headers, and automatic IMAP `APPEND` into `Sent`
+- **Real-time IMAP IDLE & OS notifications**: Push wake-up on `INBOX` with native desktop notifications (`tauri-plugin-notification`), configurable background sync, and live progress in the status bar
+- **Header-only backfill & infinite scroll**: Lightweight header indexing with configurable **Sync window** and smooth scroll-to-load older messages
+- **Real account avatars**: Automatic Google UserInfo / Microsoft Graph photo fetching (with Gravatar fallback and clean 2-character initials) cached locally as data URIs
+- **SMTP send** with attachments, inline images, `In-Reply-To` / `References` threading headers, and automatic IMAP `APPEND` into `Sent`
 
 ### 🛡️ Safe HTML Reader & Privacy
 - **`ammonia` HTML sanitizer** strips `<script>`, `<iframe>`, event handlers (`on*`), and unsafe `javascript:` URLs
 - **Sandboxed `<iframe>` rendering** (`sandbox="allow-popups allow-popups-to-escape-sandbox"`) isolates untrusted email HTML from the desktop shell
-- **Remote images blocked by default** with a per-message **Load images** toggle and a global policy in **Settings → General**
-- Clean attachment display with filename and size metadata
+- **Remote images blocked by default** with a per-message **Load images** toggle and a global policy in **Settings → General**, plus inline **`cid:`** image resolution
+- **Dark Reader & Print**: Built-in reading-pane theme inversion toggle and one-click printing
+- **Safe Attachment Download**: Native **Save As** dialog (`tauri-plugin-dialog`) with dangerous-file scanning (executable extensions, double extensions, Unicode RLO spoofing, macro-enabled docs, and PE/ELF/Mach-O/`#!` magic bytes) and a security warning modal
 
 ### 🔍 Instant Local Search & Productivity
 - **Local-first SQLite (`WAL`) + `FTS5`** virtual table with automatic triggers for instant full-text search across subject, sender, and body
 - Quick filter chips: **Unread**, **Starred**, and **Attachments**
-- **Multi-select** (`Ctrl/Cmd+Click`) with right-click **Context Menu** (`Mark as read/unread`, `Add/Remove star`, `Archive`, `Delete`)
-- **Full Composer** with `To` / `Cc` / `Bcc`, file attachments, auto-quoted Reply / Reply All / Forward, per-account signatures, and **1.5s debounced draft auto-save**
+- **Conversation Threading**: Groups related replies into expandable thread views
+- **Multi-select & Context Menus**: `Ctrl/Cmd+Click` and `Shift+Click` bulk actions (`Mark as read/unread`, `Star`, `Archive`, `Delete`), plus folder context menus
+- **Rich Composer & Inline Reply**: **TipTap** rich text editor (formatting, links, inline images), floating/expandable composer, **inline reply**, generic tag input with **SQLite Contacts autocomplete**, per-account signatures, and **Local Drafts** auto-save & resume
+- **Email Templates & Auto Rules**: Reusable message templates and sender/subject rules applied automatically during sync
+- **`.ics` Calendar Invites**: Built-in event card preview for calendar invitations
+- **Snooze & Scheduled Send**: Snooze messages to resurface later and schedule emails for future delivery
 - Keyboard-first navigation (`j`/`k`, `c`, `r`, `a`, `e`, `#`, `/`)
 
-### 🔐 Encrypted Vault & Unified Flat UI
+### 🔐 Encrypted Vault, Tray & Unified Flat UI
 - Powered by **[klpod221-kit](https://github.com/klpod221/klpod221-kit)** (`klpod221-core`, `klpod221-vault`, `tokens/klpod221-theme.css`)
-- **Encrypted Credential Vault (`klpod221-vault`)**: IMAP/SMTP passwords and OAuth2 tokens are encrypted at rest using **AES-256-GCM + Argon2id**
-- Default **Amber** accent (`#f59e0b` dark / `#d97706` light) with **Dark / Light** mode toggle and resizable 3-pane Flat UI layout
+- **Encrypted Credential Vault (`klpod221-vault`)**: Manage named **OAuth2 Apps** and **Saved Passwords** in **Settings → Credentials**, encrypted at rest with **AES-256-GCM + Argon2id**
+- **System Tray & Autostart**: Minimize to tray, **Start minimized to tray**, and optional **Autostart on login**
+- Default **Amber** accent (`#f59e0b` dark / `#d97706` light) with **responsive 3-mode layout** and bottom-right toast notifications matching `klpod221-ui`
 - Built-in **Update Checker** against GitHub Releases (**Settings → About**)
 
 ## ⌨️ Keyboard Shortcuts
@@ -85,7 +93,20 @@
 
 ## 📦 Installation
 
-Download the latest release for **Linux** (`.AppImage`, `.deb`, `.rpm`), **macOS** (`aarch64` & `x86_64` `.dmg`), and **Windows** (`.exe`, `.msi`) from [GitHub Releases](https://github.com/klpod221/kbox/releases).
+### Arch Linux (AUR)
+```bash
+yay -S kbox-bin   # prebuilt binary (recommended)
+yay -S kbox       # build from source
+```
+
+### Flatpak
+Download `kbox-x86_64.flatpak` from [GitHub Releases](https://github.com/klpod221/kbox/releases) and install:
+```bash
+flatpak install --user kbox-x86_64.flatpak
+```
+
+### Other Platforms
+Download the latest release for **Linux** (`.AppImage`, `.deb`, `.rpm`, `.tar.gz`, `.flatpak`), **macOS** (`aarch64` & `x86_64` `.dmg`), and **Windows** (`.exe`, `.msi`) from [GitHub Releases](https://github.com/klpod221/kbox/releases).
 
 ## 🚀 Development
 
@@ -127,8 +148,9 @@ npm run typecheck && npm run build
 
 | Layer | Technology | Purpose |
 | --- | --- | --- |
-| Desktop Shell | Tauri v2 | Lightweight cross-platform native desktop runtime |
+| Desktop Shell | Tauri v2 | Native runtime, `tray-icon`, `tauri-plugin-dialog`, and `tauri-plugin-notification` |
 | Frontend | Vue 3 + Vite + Pinia | Reactive 3-layer UI (`Component → Store → API`) |
+| Rich Editor | TipTap | WYSIWYG email composer with formatting, links, and inline images |
 | UI Primitives | Reka UI + Tailwind CSS v4 | Accessible headless primitives styled with Flat UI tokens |
 | Ecosystem Kit | `klpod221-kit` | `klpod221-core`, `klpod221-vault`, `klpod221-theme.css` |
 | Mail Protocols | `async-imap` + `lettre` + `mail-parser` | Pure-Rust IMAP sync, MIME parsing, and SMTP send |

@@ -1,0 +1,28 @@
+app-id: com.klpod221.KBox
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: kbox
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.portal.Fcitx
+  - --talk-name=org.freedesktop.portal.IBus
+modules:
+  - name: kbox
+    buildsystem: simple
+    build-commands:
+      # Prebuilt release tarball layout: ./kbox + ./share/{applications,metainfo,icons}
+      - install -Dm755 kbox /app/bin/kbox
+      - cp -r share/. /app/share/
+    sources:
+      # CI downloads the matching release tarball for the build arch into this directory
+      - type: archive
+        path: kbox-linux.tar.gz
+        strip-components: 0
