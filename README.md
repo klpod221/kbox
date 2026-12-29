@@ -1,8 +1,10 @@
 <div align="center">
     <img src="assets/logo.svg" alt="KBox Logo" width="96" />
-    <h1>KBox: Modern Local-First Mail Client</h1>
-    <p>A fast, calm desktop mail client built with Tauri v2, Vue 3, and Rust — featuring encrypted credential storage, SQLite FTS5 instant search, and unified Flat UI theming on top of <code>klpod221-kit</code>.</p>
+    <h1>KBox: Modern Local-First Desktop Mail Client</h1>
+    <p>A fast, calm, local-first desktop mail client built with Tauri v2, Vue 3, and Rust — featuring multi-account IMAP/SMTP & OAuth2 PKCE, encrypted credential storage, SQLite FTS5 instant search, and safe HTML email rendering powered by <code>klpod221-kit</code>.</p>
     <img src="https://img.shields.io/github/last-commit/klpod221/kbox?style=for-the-badge&color=f59e0b&labelColor=111827" alt="Last Commit">
+    <img src="https://img.shields.io/github/stars/klpod221/kbox?style=for-the-badge&color=facc15&labelColor=111827" alt="GitHub Stars">
+    <img src="https://img.shields.io/github/repo-size/klpod221/kbox?style=for-the-badge&color=a78bfa&labelColor=111827" alt="Repo Size">
     <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg?style=for-the-badge&color=34d399&labelColor=111827" alt="License">
     <img src="https://img.shields.io/badge/Tauri-v2-24c8db?style=for-the-badge&labelColor=111827" alt="Tauri v2">
     <img src="https://img.shields.io/badge/Vue-3-42b883?style=for-the-badge&labelColor=111827" alt="Vue 3">
@@ -17,38 +19,86 @@
 
 ## 📝 Description
 
-**KBox** is a local-first desktop mail client in the **[klpod221-app](https://github.com/klpod221)** ecosystem, built alongside [Kerminal](https://github.com/klpod221/kerminal) and [KReq](https://github.com/klpod221/kreq) using the shared **[klpod221-kit](https://github.com/klpod221/klpod221-kit)** foundation (`klpod221-vault` and design tokens).
+**KBox** is a modern, lightweight desktop mail client crafted with **Tauri v2**, **Vue 3**, and **Rust**, built on the shared **[klpod221-kit](https://github.com/klpod221/klpod221-kit)** ecosystem foundation. Designed alongside [Kerminal](https://github.com/klpod221/kerminal) and [KReq](https://github.com/klpod221/kreq), it combines a calm Flat UI aesthetic, instant local-first SQLite FTS5 search, encrypted credential storage, and safe HTML rendering—without Electron bloat.
 
-## ✨ Features & Roadmap
+## 🚀 Table Of Content
 
-### Completed (Milestone 1 — Foundation)
-- **Encrypted Credential Vault**: powered by `klpod221-vault` (AES-256-GCM + Argon2id) for IMAP/SMTP passwords and OAuth2 tokens
-- **Local-First SQLite Storage (`WAL`) + `FTS5` Instant Search**: idempotent message upserts by `(folder_id, uid)` and synchronized full-text search across subject, sender, and body
-- **3-Pane Flat UI**: resizable `AccountRail`, `FolderSidebar`, `MessageList`, `MessageReader`, and `StatusBar` with **Dark / Light** themes and **Amber** accent (`#f59e0b` dark / `#d97706` light)
-- **Decoupled Vue 3 UI Primitives**: `KButton`, `KInput`, `KModal`, `KContextMenu`, `KTooltip`, and `KSplitPane` wrapping `reka-ui` cleanly inside `src/components/ui/`
+- [📝 Description](#-description)
+- [🚀 Table Of Content](#-table-of-content)
+- [✨ Features](#-features)
+  - [📬 Multi-Account IMAP / SMTP \& OAuth2 PKCE](#-multi-account-imap--smtp--oauth2-pkce)
+  - [🛡️ Safe HTML Reader \& Privacy](#️-safe-html-reader--privacy)
+  - [🔍 Instant Local Search \& Productivity](#-instant-local-search--productivity)
+  - [🔐 Encrypted Vault \& Unified Flat UI](#-encrypted-vault--unified-flat-ui)
+- [⌨️ Keyboard Shortcuts](#️-keyboard-shortcuts)
+- [📦 Installation](#-installation)
+- [🚀 Development](#-development)
+- [🤝 Contributing](#-contributing)
+- [📝 License](#-license)
+- [👤 Author](#-author)
+- [🙏 Acknowledgments](#-acknowledgments)
+- [📮 Support](#-support)
+- [⭐ Star History](#-star-history)
 
-### Upcoming Milestones
-- **Milestone 2**: OAuth2 PKCE + loopback auth (Gmail & Outlook / Microsoft 365), IMAP sync (`UID`/`UIDVALIDITY` + `IDLE`), SMTP send with threading & `Sent` `APPEND`
-- **Milestone 3**: `ammonia` HTML sanitizer + remote image blocking, sandboxed reader iframe, full Composer with attachments & draft auto-save, keyboard shortcuts
-- **Milestone 4**: Settings, signatures, auto-update check, and GitHub Actions release pipeline (`tauri-release.yml`)
+## ✨ Features
 
-## 🧱 Architecture
+### 📬 Multi-Account IMAP / SMTP & OAuth2 PKCE
+- **Quick provider presets**: **Gmail**, **Outlook / Microsoft 365**, **iCloud Mail**, **Fastmail**, **Zoho Mail**, **Proton Mail Bridge**, and **Custom IMAP / SMTP**
+- **OAuth2 PKCE (S256)** with local loopback callback (`127.0.0.1`) and automatic token refresh for **Gmail** and **Outlook / Microsoft 365** (supports custom Client IDs in **Settings → OAuth**)
+- **App Password / IMAP + SMTP** authentication with inline **Test Connection** before saving
+- **Pure-Rust TLS** (`rustls` / `aws_lc_rs`) — no system OpenSSL dependency required, plus plain localhost support for Proton Mail Bridge
+- **Incremental `UID` sync** with configurable background auto-sync intervals (`Manual`, `1m`, `3m`, `5m`, `15m`)
+- **SMTP send** with attachments, `In-Reply-To` / `References` threading headers, and automatic IMAP `APPEND` into `Sent`
 
-- **`crates/kbox-core/`**: Pure Rust library (zero `tauri` / `gpui` dependencies, enforced by `cargo xtask ci`) — models, `CredentialVault`, `MailStore` (SQLite + FTS5)
-- **`src-tauri/`**: Thin Tauri v2 shell exposing typed IPC commands (`accounts`, `mail`, `settings`)
-- **`src/`**: Vue 3 + TypeScript + Pinia + Tailwind CSS v4 following a clean 3-layer flow (`Component → Store → API`)
-- **`xtask/`**: Automated architecture boundary enforcement, workspace check, and test runner
+### 🛡️ Safe HTML Reader & Privacy
+- **`ammonia` HTML sanitizer** strips `<script>`, `<iframe>`, event handlers (`on*`), and unsafe `javascript:` URLs
+- **Sandboxed `<iframe>` rendering** (`sandbox="allow-popups allow-popups-to-escape-sandbox"`) isolates untrusted email HTML from the desktop shell
+- **Remote images blocked by default** with a per-message **Load images** toggle and a global policy in **Settings → General**
+- Clean attachment display with filename and size metadata
+
+### 🔍 Instant Local Search & Productivity
+- **Local-first SQLite (`WAL`) + `FTS5`** virtual table with automatic triggers for instant full-text search across subject, sender, and body
+- Quick filter chips: **Unread**, **Starred**, and **Attachments**
+- **Multi-select** (`Ctrl/Cmd+Click`) with right-click **Context Menu** (`Mark as read/unread`, `Add/Remove star`, `Archive`, `Delete`)
+- **Full Composer** with `To` / `Cc` / `Bcc`, file attachments, auto-quoted Reply / Reply All / Forward, per-account signatures, and **1.5s debounced draft auto-save**
+- Keyboard-first navigation (`j`/`k`, `c`, `r`, `a`, `e`, `#`, `/`)
+
+### 🔐 Encrypted Vault & Unified Flat UI
+- Powered by **[klpod221-kit](https://github.com/klpod221/klpod221-kit)** (`klpod221-core`, `klpod221-vault`, `tokens/klpod221-theme.css`)
+- **Encrypted Credential Vault (`klpod221-vault`)**: IMAP/SMTP passwords and OAuth2 tokens are encrypted at rest using **AES-256-GCM + Argon2id**
+- Default **Amber** accent (`#f59e0b` dark / `#d97706` light) with **Dark / Light** mode toggle and resizable 3-pane Flat UI layout
+- Built-in **Update Checker** against GitHub Releases (**Settings → About**)
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `j` / `k` | Select next / previous message |
+| `c` | Compose new message |
+| `r` | Reply to selected message |
+| `a` | Reply All to selected message |
+| `e` | Archive selected message(s) |
+| `#` | Delete selected message(s) |
+| `/` | Focus search bar |
+| `Esc` | Close active modal |
+
+## 📦 Installation
+
+Download the latest release for **Linux** (`.AppImage`, `.deb`, `.rpm`), **macOS** (`aarch64` & `x86_64` `.dmg`), and **Windows** (`.exe`, `.msi`) from [GitHub Releases](https://github.com/klpod221/kbox/releases).
 
 ## 🚀 Development
 
 ### Prerequisites
 - **Rust** (latest stable, with `cargo`)
-- **Node.js** & **npm**
-- **Linux system libraries**: `webkit2gtk-4.1`, `gtk3`, `librsvg2`
+- **Node.js** (20+) & **npm**
+- **System libraries** (Linux): `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, `pkg-config`
 
-### Commands
+### Build & Run
 
 ```bash
+git clone https://github.com/klpod221/kbox.git
+cd kbox
+
 # Install frontend dependencies
 npm install
 
@@ -65,10 +115,77 @@ cargo clippy --workspace --all-targets -- -D warnings
 npm run typecheck && npm run build
 ```
 
+### Project Structure
+
+- **`crates/kbox-core`**: Pure Rust domain logic (presets, OAuth2 PKCE + loopback, IMAP client/parser/sync, SMTP builder/sender, `ammonia` HTML sanitizer, `CredentialVault`, and SQLite WAL + FTS5 storage) with zero `tauri` / `gpui` dependencies.
+- **`src-tauri`**: Thin Tauri v2 desktop shell exposing typed IPC commands (`accounts`, `mail`, `compose`, `settings`), `.vault.key` bootstrap, and OAuth2 token auto-refresh.
+- **`src`**: Vue 3 + TypeScript + Pinia + Tailwind CSS v4 frontend using a clean 3-layer flow (`Component → Store → API/<domain>.ts`) and decoupled `reka-ui` wrappers inside `src/components/ui/`.
+- **`xtask`**: Developer tooling (`cargo xtask ci` enforces crate boundaries, checks, and tests).
+
+### Key Technologies
+
+| Layer | Technology | Purpose |
+| --- | --- | --- |
+| Desktop Shell | Tauri v2 | Lightweight cross-platform native desktop runtime |
+| Frontend | Vue 3 + Vite + Pinia | Reactive 3-layer UI (`Component → Store → API`) |
+| UI Primitives | Reka UI + Tailwind CSS v4 | Accessible headless primitives styled with Flat UI tokens |
+| Ecosystem Kit | `klpod221-kit` | `klpod221-core`, `klpod221-vault`, `klpod221-theme.css` |
+| Mail Protocols | `async-imap` + `lettre` + `mail-parser` | Pure-Rust IMAP sync, MIME parsing, and SMTP send |
+| Security & TLS | `rustls` (`aws_lc_rs`) + `ammonia` | Modern TLS, OAuth2 PKCE, and HTML sanitization |
+| Storage | SQLite (`rusqlite` bundled + `FTS5`) | Local-first persistence and instant full-text search |
+
+## 🤝 Contributing
+
+Contributions are welcome! Please follow these guidelines:
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
 ## 📝 License
 
-Licensed under the [GPL-3.0-or-later](LICENSE) license.
+This project is licensed under the [GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html) - see the [LICENSE](LICENSE) file for details.
 
 ## 👤 Author
 
-**Bùi Thanh Xuân (klpod221)** — [GitHub](https://github.com/klpod221)
+**Bùi Thanh Xuân (klpod221)**
+
+- Website: [klpod221.com](https://klpod221.com)
+- GitHub: [@klpod221](https://github.com/klpod221)
+- Email: [klpod221@gmail.com](mailto:klpod221@gmail.com)
+
+## 🙏 Acknowledgments
+
+- **Tauri** - For the lightweight cross-platform desktop runtime
+- **Vue 3** & **Reka UI** - For the reactive frontend and accessible headless primitives
+- **klpod221-kit** - For the shared design tokens, core utils, and encrypted vault
+- **`async-imap`**, **`lettre`**, & **`mail-parser`** - For pure-Rust email protocols and MIME handling
+- **`ammonia`** - For safe HTML email sanitization
+- **Lucide** - For the crisp icon set
+
+## 📮 Support
+
+If you encounter any issues or have questions:
+
+1. Check existing [Issues](https://github.com/klpod221/kbox/issues)
+2. Create a new issue with detailed information
+3. Contact via email: klpod221@gmail.com
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=klpod221%2Fkbox&type=date&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=klpod221/kbox&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=klpod221/kbox&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=klpod221/kbox&type=date&legend=top-left" />
+ </picture>
+</a>
+
+---
+
+<div align="center">
+    <p>Made with ❤️ by klpod221</p>
+    <p>⭐ Star this repository if you find it helpful!</p>
+</div>
