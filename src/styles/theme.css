@@ -1,0 +1,62 @@
+@import "tailwindcss";
+@import "./klpod221-theme.css";
+
+/* KBox Amber brand accent override (Flat UI — no gradients) */
+:root,
+[data-theme="dark"] {
+  --k-accent: #f59e0b;
+  --k-accent-hover: #fbbf24;
+  --k-accent-contrast: #0d0d0d;
+}
+
+[data-theme="light"] {
+  --k-accent: #d97706;
+  --k-accent-hover: #b45309;
+  --k-accent-contrast: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--k-bg-primary);
+  color: var(--k-text-primary);
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle flat scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--k-border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--k-border-input-hover);
+}

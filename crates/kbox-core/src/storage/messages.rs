@@ -1,0 +1,220 @@
+// Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use rusqlite::{OptionalExtension, params};
+
+use crate::error::{KBoxError, Result};
+use crate::models::{AttachmentMeta, EmailAddress, MessageDetail, MessageSummary};
+use crate::storage::MailStore;
+
+impl MailStore {
+    /// Inserts or updates a message idempotently by `(folder_id, uid)` and refreshes folder counts.
+    pub fn upsert_message(&self, msg: &MessageDetail) -> Result<()> {
+        let to_json = serde_json::to_string(&msg.to)?;
+        let cc_json = serde_json::to_string(&msg.cc)?;
+        self.conn().execute(
+            "INSERT INTO messages (
+                id, account_id, folder_id, uid, message_id_header, thread_id,
+                subject, from_name, from_addr, to_json, cc_json, date_unix,
+                snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+            ON CONFLICT(folder_id, uid) DO UPDATE SET
+                message_id_header = excluded.message_id_header,
+                thread_id = excluded.thread_id,
+                subject = excluded.subject,
+                from_name = excluded.from_name,
+                from_addr = excluded.from_addr,
+                to_json = excluded.to_json,
+                cc_json = excluded.cc_json,
+                date_unix = excluded.date_unix,
+                snippet = excluded.snippet,
+                body_text = excluded.body_text,
+                body_html = excluded.body_html,
+                is_read = excluded.is_read,
+                is_starred = excluded.is_starred,
+                has_attachments = excluded.has_attachments,
+                raw_size = excluded.raw_size",
+            params![
+                msg.id,
+                msg.account_id,
+                msg.folder_id,
+                msg.uid,
+                msg.message_id_header,
+                msg.thread_id,
+                msg.subject,
+                msg.from_name,
+                msg.from_addr,
+                to_json,
+                cc_json,
+                msg.date_unix,
+                msg.snippet,
+                msg.body_text,
+                msg.body_html,
+                msg.is_read as i32,
+                msg.is_starred as i32,
+                msg.has_attachments as i32,
+                msg.raw_size as i64,
+            ],
+        )?;
+        self.refresh_folder_counts(&msg.folder_id)?;
+        Ok(())
+    }
+
+    pub fn list_messages(
+        &self,
+        folder_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<MessageSummary>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, account_id, folder_id, uid, message_id_header, thread_id,
+                    subject, from_name, from_addr, date_unix, snippet,
+                    is_read, is_starred, has_attachments
+             FROM messages
+             WHERE folder_id = ?1
+             ORDER BY date_unix DESC, uid DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = stmt.query_map(params![folder_id, limit, offset], |row| {
+            Ok(MessageSummary {
+                id: row.get(0)?,
+                account_id: row.get(1)?,
+                folder_id: row.get(2)?,
+                uid: row.get(3)?,
+                message_id_header: row.get(4)?,
+                thread_id: row.get(5)?,
+                subject: row.get(6)?,
+                from_name: row.get(7)?,
+                from_addr: row.get(8)?,
+                date_unix: row.get(9)?,
+                snippet: row.get(10)?,
+                is_read: row.get::<_, i32>(11)? != 0,
+                is_starred: row.get::<_, i32>(12)? != 0,
+                has_attachments: row.get::<_, i32>(13)? != 0,
+            })
+        })?;
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row?);
+        }
+        Ok(list)
+    }
+
+    pub fn get_message(&self, message_id: &str) -> Result<Option<MessageDetail>> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT id, account_id, folder_id, uid, message_id_header, thread_id,
+                        subject, from_name, from_addr, to_json, cc_json, date_unix,
+                        snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size
+                 FROM messages
+                 WHERE id = ?1",
+                params![message_id],
+                |row| {
+                    let to_json: String = row.get(9)?;
+                    let cc_json: String = row.get(10)?;
+                    let to: Vec<EmailAddress> =
+                        serde_json::from_str(&to_json).unwrap_or_default();
+                    let cc: Vec<EmailAddress> =
+                        serde_json::from_str(&cc_json).unwrap_or_default();
+                    Ok(MessageDetail {
+                        id: row.get(0)?,
+                        account_id: row.get(1)?,
+                        folder_id: row.get(2)?,
+                        uid: row.get(3)?,
+                        message_id_header: row.get(4)?,
+                        thread_id: row.get(5)?,
+                        subject: row.get(6)?,
+                        from_name: row.get(7)?,
+                        from_addr: row.get(8)?,
+                        to,
+                        cc,
+                        date_unix: row.get(11)?,
+                        snippet: row.get(12)?,
+                        body_text: row.get(13)?,
+                        body_html: row.get(14)?,
+                        is_read: row.get::<_, i32>(15)? != 0,
+                        is_starred: row.get::<_, i32>(16)? != 0,
+                        has_attachments: row.get::<_, i32>(17)? != 0,
+                        raw_size: row.get::<_, i64>(18)? as u64,
+                        attachments: Vec::new(),
+                    })
+                },
+            )
+            .optional()?;
+
+        let Some(mut msg) = row else {
+            return Ok(None);
+        };
+        msg.attachments = self.list_attachments(&msg.id)?;
+        Ok(Some(msg))
+    }
+
+    pub fn list_attachments(&self, message_id: &str) -> Result<Vec<AttachmentMeta>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, message_id, filename, content_type, size_bytes, content_id
+             FROM attachments
+             WHERE message_id = ?1
+             ORDER BY filename ASC",
+        )?;
+        let rows = stmt.query_map(params![message_id], |row| {
+            Ok(AttachmentMeta {
+                id: row.get(0)?,
+                message_id: row.get(1)?,
+                filename: row.get(2)?,
+                content_type: row.get(3)?,
+                size_bytes: row.get::<_, i64>(4)? as u64,
+                content_id: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn set_message_flags(
+        &self,
+        message_ids: &[String],
+        is_read: Option<bool>,
+        is_starred: Option<bool>,
+    ) -> Result<()> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let mut affected_folders = Vec::new();
+        for id in message_ids {
+            let folder_id: Option<String> = self
+                .conn()
+                .query_row(
+                    "SELECT folder_id FROM messages WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(folder_id) = folder_id else {
+                return Err(KBoxError::NotFound(format!("message {id}")));
+            };
+            if let Some(read) = is_read {
+                self.conn().execute(
+                    "UPDATE messages SET is_read = ?1 WHERE id = ?2",
+                    params![read as i32, id],
+                )?;
+            }
+            if let Some(starred) = is_starred {
+                self.conn().execute(
+                    "UPDATE messages SET is_starred = ?1 WHERE id = ?2",
+                    params![starred as i32, id],
+                )?;
+            }
+            if !affected_folders.contains(&folder_id) {
+                affected_folders.push(folder_id);
+            }
+        }
+        for folder_id in affected_folders {
+            self.refresh_folder_counts(&folder_id)?;
+        }
+        Ok(())
+    }
+}
