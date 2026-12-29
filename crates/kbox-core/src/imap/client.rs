@@ -5,12 +5,14 @@ use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Once};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use async_imap::{Authenticator, Client, Session};
 use futures_util::TryStreamExt;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::{TlsConnector, rustls};
 
@@ -74,16 +76,22 @@ impl AsyncWrite for ImapStream {
 struct XOAuth2Authenticator {
     user: String,
     access_token: String,
+    sent: bool,
 }
 
 impl Authenticator for XOAuth2Authenticator {
     type Response = String;
 
     fn process(&mut self, _challenge: &[u8]) -> Self::Response {
-        format!(
-            "user={}\x01auth=Bearer {}\x01\x01",
-            self.user, self.access_token
-        )
+        if self.sent {
+            String::new()
+        } else {
+            self.sent = true;
+            format!(
+                "user={}\x01auth=Bearer {}\x01\x01",
+                self.user, self.access_token
+            )
+        }
     }
 }
 
@@ -100,6 +108,20 @@ fn build_tls_config() -> Result<rustls::ClientConfig> {
 }
 
 pub async fn connect_imap(
+    account: &Account,
+    secret: &AccountSecret,
+) -> Result<Session<ImapStream>> {
+    timeout(Duration::from_secs(20), connect_imap_inner(account, secret))
+        .await
+        .map_err(|_| {
+            KBoxError::Imap(format!(
+                "IMAP connection to {}:{} timed out after 20s",
+                account.imap_host, account.imap_port
+            ))
+        })?
+}
+
+async fn connect_imap_inner(
     account: &Account,
     secret: &AccountSecret,
 ) -> Result<Session<ImapStream>> {
@@ -122,7 +144,15 @@ pub async fn connect_imap(
         ImapStream::Plain(tcp)
     };
 
-    let client = Client::new(stream);
+    let mut client = Client::new(stream);
+    client
+        .read_response()
+        .await
+        .ok_or_else(|| {
+            KBoxError::Imap("IMAP server closed connection before greeting".to_string())
+        })?
+        .map_err(|e| KBoxError::Imap(format!("IMAP greeting failed: {e}")))?;
+
     let session = match secret {
         AccountSecret::Password { imap_password, .. } => client
             .login(&account.email, imap_password)
@@ -132,6 +162,7 @@ pub async fn connect_imap(
             let auth = XOAuth2Authenticator {
                 user: account.email.clone(),
                 access_token: access_token.clone(),
+                sent: false,
             };
             client
                 .authenticate("XOAUTH2", auth)
@@ -155,4 +186,23 @@ pub async fn test_imap_connection(account: &Account, secret: &AccountSecret) -> 
         .map_err(|e| KBoxError::Imap(format!("IMAP LIST collect failed: {e}")))?;
     let _ = session.logout().await;
     Ok(folders.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xoauth2_authenticator_sends_once_then_empty() {
+        let mut auth = XOAuth2Authenticator {
+            user: "user@example.com".to_string(),
+            access_token: "tok123".to_string(),
+            sent: false,
+        };
+        assert_eq!(
+            auth.process(&[]),
+            "user=user@example.com\x01auth=Bearer tok123\x01\x01"
+        );
+        assert_eq!(auth.process(b"{\"status\":\"400\"}"), "");
+    }
 }
