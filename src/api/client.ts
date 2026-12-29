@@ -79,6 +79,19 @@ export interface StartOAuthAccountInput {
 export interface SyncReport {
   folders_synced: number;
   messages_added: number;
+  new_notices: { from_name: string; from_addr: string; subject: string }[];
+}
+
+export interface SyncOlderResult {
+  added: number;
+  has_more: boolean;
+}
+
+export interface Contact {
+  email: string;
+  name: string;
+  use_count: number;
+  last_used_unix: number;
 }
 
 export interface Folder {
@@ -129,6 +142,7 @@ export interface MessageDetail extends MessageSummary {
   body_text: string;
   body_html: string | null;
   raw_size: number;
+  body_loaded: boolean;
   attachments: AttachmentMeta[];
 }
 
@@ -147,6 +161,7 @@ export interface AppSettings {
   theme: "dark" | "light";
   accent_hex: string;
   sync_interval_secs: number;
+  sync_window_days: number;
   remote_images_policy: "block" | "allow";
   close_to_tray: boolean;
   notifications_enabled: boolean;

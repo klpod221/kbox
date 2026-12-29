@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS messages (
     is_starred        INTEGER NOT NULL DEFAULT 0,
     has_attachments   INTEGER NOT NULL DEFAULT 0,
     raw_size          INTEGER NOT NULL DEFAULT 0,
+    body_loaded       INTEGER NOT NULL DEFAULT 1,
     UNIQUE(folder_id, uid)
 );
 
@@ -107,6 +108,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS contacts (
+    email          TEXT PRIMARY KEY COLLATE NOCASE,
+    name           TEXT NOT NULL DEFAULT '',
+    use_count      INTEGER NOT NULL DEFAULT 1,
+    last_used_unix INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_contacts_rank ON contacts(use_count DESC, last_used_unix DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     subject,
@@ -148,6 +158,12 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "accounts",
         "password_id",
         "TEXT REFERENCES saved_passwords(id) ON DELETE SET NULL",
+    )?;
+    ensure_column(
+        conn,
+        "messages",
+        "body_loaded",
+        "INTEGER NOT NULL DEFAULT 1",
     )?;
     Ok(())
 }

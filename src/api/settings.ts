@@ -9,7 +9,8 @@ export async function getAppSettings(): Promise<AppSettings> {
     return {
       theme: "dark",
       accent_hex: "",
-      sync_interval_secs: 180,
+      sync_interval_secs: 60,
+      sync_window_days: 90,
       remote_images_policy: "block",
       close_to_tray: true,
       notifications_enabled: true,
@@ -40,4 +41,11 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   await invoke("open_external_url", { url });
+}
+
+export async function sendTestNotification(): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("OS notifications require the KBox desktop app.");
+  }
+  await invoke("send_test_notification");
 }

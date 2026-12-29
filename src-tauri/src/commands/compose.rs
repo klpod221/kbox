@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use chrono::Utc;
 use kbox_core::imap::append_to_sent;
-use kbox_core::models::{Draft, FolderRole};
+use kbox_core::models::{AccountProvider, Draft, FolderRole};
 use kbox_core::smtp::{OutgoingEmail, send_email as core_send_email};
 use tauri::State;
 
@@ -36,7 +37,18 @@ pub async fn send_email(
         .await
         .map_err(|e| e.to_string())?;
 
-    if let Some(remote_name) = sent_folder {
+    // Save recipients to contacts with a higher boost so frequent recipients rank first.
+    if let Ok(store) = state.store.lock() {
+        let now = Utc::now().timestamp();
+        for addr in email.to.iter().chain(&email.cc).chain(&email.bcc) {
+            let _ = store.upsert_contact(addr, "", 2, now);
+        }
+    }
+
+    // Gmail SMTP automatically copies sent mail to [Gmail]/Sent Mail.
+    if account.provider != AccountProvider::Gmail
+        && let Some(remote_name) = sent_folder
+    {
         let _ = append_to_sent(&account, &secret, &remote_name, &raw).await;
     }
 

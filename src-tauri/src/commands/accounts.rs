@@ -5,16 +5,16 @@ use std::time::Duration;
 
 use chrono::Utc;
 use kbox_core::imap::{
-    SyncReport, sync_account_with_progress, sync_folder_with_progress, test_imap_connection,
+    SyncReport, backfill_folder_headers_with_progress, sync_account_with_progress,
+    sync_folder_with_progress, test_imap_connection,
 };
-use kbox_core::models::{Account, AccountProvider, AccountSecret, AuthKind, Folder};
+use kbox_core::models::{Account, AccountProvider, AccountSecret, AuthKind, Contact, Folder};
 use kbox_core::oauth::{
     LoopbackServer, OAuthProvider, build_authorize_url, exchange_code, generate_pkce_pair,
 };
 use kbox_core::presets::{ProviderPreset, all_provider_presets};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
-use tauri_plugin_notification::NotificationExt;
 use uuid::Uuid;
 
 use crate::state::{
@@ -381,11 +381,11 @@ pub async fn sync_account(
     state: State<'_, AppState>,
     account_id: String,
 ) -> Result<SyncReport, String> {
-    let (account, had_messages_before, notifications_enabled) = {
+    let (account, had_messages_before, multi_account) = {
         let store = state.store.lock().map_err(|e| e.to_string())?;
-        let account = store
-            .list_accounts()
-            .map_err(|e| e.to_string())?
+        let all = store.list_accounts().map_err(|e| e.to_string())?;
+        let multi = all.len() > 1;
+        let account = all
             .into_iter()
             .find(|a| a.id == account_id)
             .ok_or_else(|| format!("account not found: {account_id}"))?;
@@ -394,30 +394,25 @@ pub async fn sync_account(
             .map_err(|e| e.to_string())?
             .iter()
             .any(|f| f.total_count > 0);
-        let notif = store
-            .get_setting("notifications_enabled")
-            .map_err(|e| e.to_string())?
-            .map(|v| v != "false")
-            .unwrap_or(true);
-        (account, had, notif)
+        (account, had, multi)
     };
 
     let secret = state.ensure_fresh_secret(&account).await?;
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
-    let report = sync_account_with_progress(sync_store, &account, &secret, 30, |progress| {
+    let report = sync_account_with_progress(sync_store, &account, &secret, 50, |progress| {
         let _ = app.emit("kbox:sync-progress", &progress);
     })
     .await
     .map_err(|e| e.to_string())?;
 
-    if had_messages_before && report.messages_added > 0 && notifications_enabled {
-        let suffix = if report.messages_added == 1 { "" } else { "s" };
-        let body = format!(
-            "{} new message{suffix} for {}",
-            report.messages_added, account.email
+    if had_messages_before && !report.new_notices.is_empty() {
+        crate::monitor::send_new_mail_notification(
+            &app,
+            &account.email,
+            multi_account,
+            &report.new_notices,
         );
-        let _ = app.notification().builder().title("KBox").body(body).show();
     }
 
     Ok(report)
@@ -443,11 +438,67 @@ pub async fn sync_folder(
     let secret = state.ensure_fresh_secret(&account).await?;
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
-    sync_folder_with_progress(sync_store, &account, &secret, &folder_id, 30, |progress| {
+    sync_folder_with_progress(sync_store, &account, &secret, &folder_id, 50, |progress| {
         let _ = app.emit("kbox:sync-progress", &progress);
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SyncOlderResult {
+    pub added: usize,
+    pub has_more: bool,
+}
+
+#[tauri::command]
+pub async fn sync_older_messages(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    folder_id: String,
+    limit: Option<u32>,
+) -> Result<SyncOlderResult, String> {
+    let account = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store
+            .list_accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(|| format!("account not found: {account_id}"))?
+    };
+
+    let secret = state.ensure_fresh_secret(&account).await?;
+    let sync_store =
+        kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
+    let (added, has_more) = backfill_folder_headers_with_progress(
+        sync_store,
+        &account,
+        &secret,
+        &folder_id,
+        0,
+        limit.unwrap_or(100),
+        |progress| {
+            let _ = app.emit("kbox:sync-progress", &progress);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(SyncOlderResult { added, has_more })
+}
+
+#[tauri::command]
+pub fn search_contacts(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<Contact>, String> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store
+        .search_contacts(&query, limit.unwrap_or(10))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

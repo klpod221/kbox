@@ -24,6 +24,11 @@ export async function getMessage(messageId: string): Promise<MessageDetail | nul
   return invoke<MessageDetail | null>("get_message", { messageId });
 }
 
+export async function fetchMessageBody(messageId: string): Promise<MessageDetail | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<MessageDetail | null>("fetch_message_body", { messageId });
+}
+
 export async function searchMessages(query: SearchQuery): Promise<MessageSummary[]> {
   if (!isTauriRuntime()) return [];
   return invoke<MessageSummary[]>("search_messages", { query });

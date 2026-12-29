@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { Moon, Plus, Settings, Sun } from "lucide-vue-next";
+import { Plus, Settings } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
 import { useUiStore } from "../../stores/ui";
 import KTooltip from "../ui/KTooltip.vue";
@@ -63,22 +63,11 @@ function initials(name: string, email: string): string {
     </div>
 
     <div class="flex flex-col items-center gap-1.5 pt-2 border-t border-[var(--k-border-subtle)] w-full">
-      <KTooltip :text="uiStore.theme === 'dark' ? 'Light Mode' : 'Dark Mode'">
-        <button
-          type="button"
-          class="w-9 h-9 rounded-[var(--k-radius-md)] flex items-center justify-center text-[var(--k-text-muted)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer transition-colors"
-          @click="uiStore.toggleTheme"
-        >
-          <Sun v-if="uiStore.theme === 'dark'" class="w-4 h-4" />
-          <Moon v-else class="w-4 h-4" />
-        </button>
-      </KTooltip>
-
       <KTooltip text="Settings">
         <button
           type="button"
           class="w-9 h-9 rounded-[var(--k-radius-md)] flex items-center justify-center text-[var(--k-text-muted)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer transition-colors"
-          @click="uiStore.activeModal = 'settings'"
+          @click="uiStore.openSettings('appearance')"
         >
           <Settings class="w-4 h-4" />
         </button>

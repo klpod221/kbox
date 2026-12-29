@@ -3,13 +3,15 @@
 
 use klpod221_core::{UpdateInfo, check_github_latest};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
 
 const KEY_THEME: &str = "theme";
 const KEY_ACCENT_HEX: &str = "accent_hex";
 const KEY_SYNC_INTERVAL_SECS: &str = "sync_interval_secs";
+const KEY_SYNC_WINDOW_DAYS: &str = "sync_window_days";
 const KEY_REMOTE_IMAGES_POLICY: &str = "remote_images_policy";
 const KEY_CLOSE_TO_TRAY: &str = "close_to_tray";
 const KEY_NOTIFICATIONS_ENABLED: &str = "notifications_enabled";
@@ -21,6 +23,7 @@ pub struct AppSettings {
     pub theme: String,
     pub accent_hex: String,
     pub sync_interval_secs: u32,
+    pub sync_window_days: u32,
     pub remote_images_policy: String,
     pub close_to_tray: bool,
     pub notifications_enabled: bool,
@@ -36,6 +39,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         theme,
         accent_hex,
         sync_interval_secs,
+        sync_window_days,
         remote_images_policy,
         close_to_tray,
         notifications_enabled,
@@ -55,7 +59,12 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             .get_setting(KEY_SYNC_INTERVAL_SECS)
             .map_err(|e| e.to_string())?
             .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(180);
+            .unwrap_or(60);
+        let sync_window_days = store
+            .get_setting(KEY_SYNC_WINDOW_DAYS)
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(90);
         let remote_images_policy = store
             .get_setting(KEY_REMOTE_IMAGES_POLICY)
             .map_err(|e| e.to_string())?
@@ -82,6 +91,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             theme,
             accent_hex,
             sync_interval_secs,
+            sync_window_days,
             remote_images_policy,
             close_to_tray,
             notifications_enabled,
@@ -97,6 +107,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         theme,
         accent_hex,
         sync_interval_secs,
+        sync_window_days,
         remote_images_policy,
         close_to_tray,
         notifications_enabled,
@@ -122,6 +133,9 @@ pub fn save_app_settings(
             .map_err(|e| e.to_string())?;
         store
             .set_setting(KEY_SYNC_INTERVAL_SECS, &settings.sync_interval_secs.to_string())
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_SYNC_WINDOW_DAYS, &settings.sync_window_days.to_string())
             .map_err(|e| e.to_string())?;
         let policy = if settings.remote_images_policy == "allow" {
             "allow"
@@ -171,4 +185,14 @@ pub fn open_external_url(url: String) -> Result<(), String> {
         return Err("Only http:// and https:// URLs are allowed.".to_string());
     }
     open::that(trimmed).map_err(|e| format!("failed to open URL: {e}"))
+}
+
+#[tauri::command]
+pub fn send_test_notification(app: AppHandle) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title("KBox")
+        .body("Desktop notifications are working.")
+        .show()
+        .map_err(|e| format!("notification error: {e}"))
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod accounts;
+pub mod contacts;
 pub mod credentials;
 pub mod drafts;
 pub mod messages;

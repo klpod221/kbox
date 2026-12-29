@@ -7,17 +7,17 @@ import {
   FileEdit,
   Folder,
   Inbox,
+  PenLine,
   RefreshCw,
   Send,
   ShieldAlert,
-  SquarePen,
   Trash2,
 } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
 import type { FolderRole } from "../../api/client";
-import KButton from "../ui/KButton.vue";
+import KKbd from "../ui/KKbd.vue";
 
 const accountsStore = useAccountsStore();
 const mailStore = useMailStore();
@@ -53,15 +53,24 @@ function iconForRole(role: FolderRole) {
 
 <template>
   <nav class="h-full flex flex-col bg-[var(--k-bg-secondary)] select-none">
-    <div class="p-3 border-b border-[var(--k-border-subtle)] flex flex-col gap-2.5">
-      <div class="flex items-center justify-between gap-2 min-w-0">
-        <span class="text-[13px] font-semibold truncate text-[var(--k-text-primary)]">
-          {{ accountsStore.activeAccount?.display_name ?? "KBox Mail" }}
-        </span>
+    <div class="px-3 pt-3 pb-2.5 border-b border-[var(--k-border-subtle)] flex flex-col gap-3">
+      <div class="flex items-start justify-between gap-2 min-w-0">
+        <div class="min-w-0 flex flex-col">
+          <span class="text-[13px] font-semibold truncate text-[var(--k-text-primary)] leading-snug">
+            {{ accountsStore.activeAccount?.display_name || "KBox Mail" }}
+          </span>
+          <span
+            v-if="accountsStore.activeAccount?.email"
+            class="text-[11px] truncate text-[var(--k-text-muted)] leading-snug"
+            :title="accountsStore.activeAccount.email"
+          >
+            {{ accountsStore.activeAccount.email }}
+          </span>
+        </div>
         <button
           v-if="accountsStore.activeAccount"
           type="button"
-          class="w-6 h-6 shrink-0 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] text-[var(--k-text-muted)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer disabled:opacity-50"
+          class="w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-[var(--k-radius-sm)] text-[var(--k-text-muted)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer disabled:opacity-50 transition-colors"
           :disabled="uiStore.syncing"
           title="Sync account"
           @click="onSync"
@@ -69,10 +78,18 @@ function iconForRole(role: FolderRole) {
           <RefreshCw class="w-3.5 h-3.5" :class="uiStore.syncing ? 'animate-spin' : ''" />
         </button>
       </div>
-      <KButton variant="primary" class="w-full" @click="uiStore.openCompose({ kind: 'new' })">
-        <SquarePen class="w-4 h-4" />
-        <span>Compose</span>
-      </KButton>
+
+      <button
+        type="button"
+        class="w-full h-[36px] px-3 rounded-[var(--k-radius-md)] bg-[var(--k-accent-bg)] hover:bg-[var(--k-accent)] text-[var(--k-text-primary)] hover:text-[var(--k-accent-contrast)] border border-[var(--k-accent-border)] hover:border-[var(--k-accent)] flex items-center justify-between gap-2 text-[13px] font-medium cursor-pointer transition-colors group"
+        @click="uiStore.openCompose({ kind: 'new' }); uiStore.drawerOpen = false"
+      >
+        <span class="flex items-center gap-2">
+          <PenLine class="w-4 h-4 shrink-0 text-[var(--k-accent)] group-hover:text-[var(--k-accent-contrast)] transition-colors" />
+          <span>New Mail</span>
+        </span>
+        <KKbd keys="C" class="text-[10px] opacity-80 group-hover:border-current group-hover:text-current" />
+      </button>
     </div>
 
     <div class="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5">

@@ -140,6 +140,29 @@ impl MailStore {
         Ok(())
     }
 
+    /// Upserts folder metadata discovered via IMAP LIST without resetting existing counts or uid_validity.
+    pub fn upsert_folder_discovered(&self, folder: &Folder) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO folders (
+                id, account_id, remote_name, display_name, role, uid_validity, unread_count, total_count
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(account_id, remote_name) DO UPDATE SET
+                display_name = excluded.display_name,
+                role = excluded.role",
+            params![
+                folder.id,
+                folder.account_id,
+                folder.remote_name,
+                folder.display_name,
+                folder.role.as_str(),
+                folder.uid_validity,
+                folder.unread_count,
+                folder.total_count,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn list_folders(&self, account_id: &str) -> Result<Vec<Folder>> {
         let mut stmt = self.conn().prepare(
             "SELECT id, account_id, remote_name, display_name, role, uid_validity, unread_count, total_count
@@ -186,5 +209,65 @@ impl MailStore {
             params![folder_id],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Account;
+
+    #[test]
+    fn upsert_folder_discovered_preserves_counts() {
+        let store = MailStore::open_in_memory().unwrap();
+        let acc = Account {
+            id: "acc-1".into(),
+            email: "u@example.com".into(),
+            display_name: "User".into(),
+            provider: AccountProvider::Gmail,
+            auth_kind: AuthKind::OAuth2Gmail,
+            imap_host: "imap.gmail.com".into(),
+            imap_port: 993,
+            imap_tls: true,
+            smtp_host: "smtp.gmail.com".into(),
+            smtp_port: 465,
+            smtp_tls: true,
+            signature: String::new(),
+            oauth_app_id: None,
+            password_id: None,
+            created_at_unix: 1,
+        };
+        store.upsert_account(&acc).unwrap();
+
+        let initial = Folder {
+            id: "acc-1:Sent".into(),
+            account_id: "acc-1".into(),
+            remote_name: "Sent".into(),
+            display_name: "Sent Mail".into(),
+            role: FolderRole::Sent,
+            uid_validity: 42,
+            unread_count: 3,
+            total_count: 25,
+        };
+        store.upsert_folder(&initial).unwrap();
+
+        let rediscovered = Folder {
+            id: "acc-1:Sent".into(),
+            account_id: "acc-1".into(),
+            remote_name: "Sent".into(),
+            display_name: "Sent".into(),
+            role: FolderRole::Sent,
+            uid_validity: 0,
+            unread_count: 0,
+            total_count: 0,
+        };
+        store.upsert_folder_discovered(&rediscovered).unwrap();
+
+        let folders = store.list_folders("acc-1").unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].display_name, "Sent");
+        assert_eq!(folders[0].uid_validity, 42);
+        assert_eq!(folders[0].unread_count, 3);
+        assert_eq!(folders[0].total_count, 25);
     }
 }

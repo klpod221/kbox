@@ -2,8 +2,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed } from "vue";
-import { SlidersHorizontal } from "lucide-vue-next";
+import { computed, ref } from "vue";
+import { Bell, SlidersHorizontal } from "lucide-vue-next";
+import { sendTestNotification } from "../../api/settings";
 import { useUiStore } from "../../stores/ui";
 import KButton from "../ui/KButton.vue";
 import KCard from "../ui/KCard.vue";
@@ -13,6 +14,17 @@ import KSettingRow from "../ui/KSettingRow.vue";
 import KSwitch from "../ui/KSwitch.vue";
 
 const uiStore = useUiStore();
+const testStatus = ref("");
+
+async function onTestNotification() {
+  testStatus.value = "";
+  try {
+    await sendTestNotification();
+    testStatus.value = "Sent!";
+  } catch (err) {
+    testStatus.value = err instanceof Error ? err.message : String(err);
+  }
+}
 
 const intervalOptions = [
   { label: "Manual", value: "0" },
@@ -22,10 +34,24 @@ const intervalOptions = [
   { label: "15 minutes", value: "900" },
 ];
 
+const windowOptions = [
+  { label: "Last 30 days", value: "30" },
+  { label: "Last 90 days", value: "90" },
+  { label: "Last 1 year", value: "365" },
+  { label: "All mail", value: "0" },
+];
+
 const syncIntervalStr = computed({
   get: () => String(uiStore.syncIntervalSecs),
   set: (val: string) => {
     uiStore.syncIntervalSecs = Number(val);
+  },
+});
+
+const syncWindowStr = computed({
+  get: () => String(uiStore.syncWindowDays),
+  set: (val: string) => {
+    uiStore.syncWindowDays = Number(val);
   },
 });
 </script>
@@ -51,6 +77,21 @@ const syncIntervalStr = computed({
             v-model="syncIntervalStr"
             size="sm"
             :options="intervalOptions"
+          />
+        </div>
+      </KSettingRow>
+
+      <div class="h-px bg-[var(--k-border-subtle)]" />
+
+      <KSettingRow
+        label="Sync window"
+        description="How far back KBox pre-indexes message headers in the background."
+      >
+        <div class="w-[140px]">
+          <KSelect
+            v-model="syncWindowStr"
+            size="sm"
+            :options="windowOptions"
           />
         </div>
       </KSettingRow>
@@ -94,8 +135,17 @@ const syncIntervalStr = computed({
         label="Desktop notifications"
         description="Show a system notification when new messages arrive."
       >
-        <KSwitch v-model="uiStore.notificationsEnabled" />
+        <div class="flex items-center gap-2.5">
+          <KButton variant="secondary" size="sm" @click="onTestNotification">
+            <Bell class="w-3.5 h-3.5" />
+            <span>Test</span>
+          </KButton>
+          <KSwitch v-model="uiStore.notificationsEnabled" />
+        </div>
       </KSettingRow>
+      <div v-if="testStatus" class="text-[11px] text-[var(--k-text-muted)] text-right -mt-2">
+        {{ testStatus }}
+      </div>
     </KCard>
   </div>
 </template>

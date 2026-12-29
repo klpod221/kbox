@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod commands;
+pub mod monitor;
 pub mod state;
 
 use kbox_core::storage::MailStore;
@@ -60,6 +61,8 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
+            monitor::spawn_mail_monitor(app.handle().clone());
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -90,8 +93,11 @@ pub fn run() {
             commands::accounts::update_account_password,
             commands::accounts::sync_account,
             commands::accounts::sync_folder,
+            commands::accounts::sync_older_messages,
+            commands::accounts::search_contacts,
             commands::mail::list_messages,
             commands::mail::get_message,
+            commands::mail::fetch_message_body,
             commands::mail::search_messages,
             commands::mail::set_message_flags,
             commands::mail::sanitize_html,
@@ -105,6 +111,7 @@ pub fn run() {
             commands::settings::save_app_settings,
             commands::settings::check_for_updates,
             commands::settings::open_external_url,
+            commands::settings::send_test_notification,
             commands::credentials::get_vault_status,
             commands::credentials::list_oauth_apps,
             commands::credentials::save_oauth_app,

@@ -3,6 +3,8 @@
 
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "../api/client";
+import { useAccountsStore } from "../stores/accounts";
+import { useMailStore } from "../stores/mail";
 import { useUiStore } from "../stores/ui";
 
 interface SyncProgress {
@@ -12,14 +14,22 @@ interface SyncProgress {
   total: number;
 }
 
+interface AccountSyncedPayload {
+  account_id: string;
+  messages_added: number;
+}
+
 export function installSyncEvents(): () => void {
   if (!isTauriRuntime()) {
     return () => {};
   }
 
   const uiStore = useUiStore();
+  const accountsStore = useAccountsStore();
+  const mailStore = useMailStore();
   let disposed = false;
-  let unlisten: UnlistenFn | null = null;
+  let unlistenProgress: UnlistenFn | null = null;
+  let unlistenSynced: UnlistenFn | null = null;
 
   void listen<SyncProgress>("kbox:sync-progress", (event) => {
     const p = event.payload;
@@ -31,15 +41,25 @@ export function installSyncEvents(): () => void {
       uiStore.syncStatus = p.stage;
     }
   }).then((fn) => {
-    if (disposed) {
-      fn();
-    } else {
-      unlisten = fn;
+    if (disposed) fn();
+    else unlistenProgress = fn;
+  });
+
+  void listen<AccountSyncedPayload>("kbox:account-synced", async (event) => {
+    const { account_id, messages_added } = event.payload;
+    if (account_id !== accountsStore.activeAccountId) return;
+    await accountsStore.refreshFolders();
+    if (messages_added > 0 || mailStore.messages.length === 0) {
+      await mailStore.loadMessages();
     }
+  }).then((fn) => {
+    if (disposed) fn();
+    else unlistenSynced = fn;
   });
 
   return () => {
     disposed = true;
-    unlisten?.();
+    unlistenProgress?.();
+    unlistenSynced?.();
   };
 }

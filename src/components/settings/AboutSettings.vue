@@ -16,6 +16,7 @@ import {
 } from "lucide-vue-next";
 import { checkForUpdates, openExternalUrl } from "../../api/settings";
 import type { UpdateInfo } from "../../api/client";
+import pkg from "../../../package.json";
 import logoUrl from "../../../assets/logo.svg";
 import KBadge from "../ui/KBadge.vue";
 import KButton from "../ui/KButton.vue";
@@ -52,7 +53,7 @@ async function onCheck() {
         KBox
       </h2>
       <div class="mt-1.5 flex items-center justify-center gap-2">
-        <KBadge variant="accent">v0.1.0-pre.1</KBadge>
+        <KBadge variant="accent">v{{ pkg.version }}</KBadge>
         <KBadge>GPL-3.0-or-later</KBadge>
       </div>
       <p class="mt-2 max-w-[360px] text-[12px] text-[var(--k-text-muted)]">

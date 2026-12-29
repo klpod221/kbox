@@ -16,8 +16,8 @@ impl MailStore {
             "INSERT INTO messages (
                 id, account_id, folder_id, uid, message_id_header, thread_id,
                 subject, from_name, from_addr, to_json, cc_json, date_unix,
-                snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size, body_loaded
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(folder_id, uid) DO UPDATE SET
                 message_id_header = excluded.message_id_header,
                 thread_id = excluded.thread_id,
@@ -33,7 +33,46 @@ impl MailStore {
                 is_read = excluded.is_read,
                 is_starred = excluded.is_starred,
                 has_attachments = excluded.has_attachments,
-                raw_size = excluded.raw_size",
+                raw_size = excluded.raw_size,
+                body_loaded = excluded.body_loaded",
+            params![
+                msg.id,
+                msg.account_id,
+                msg.folder_id,
+                msg.uid,
+                msg.message_id_header,
+                msg.thread_id,
+                msg.subject,
+                msg.from_name,
+                msg.from_addr,
+                to_json,
+                cc_json,
+                msg.date_unix,
+                msg.snippet,
+                msg.body_text,
+                msg.body_html,
+                msg.is_read as i32,
+                msg.is_starred as i32,
+                msg.has_attachments as i32,
+                msg.raw_size as i64,
+                msg.body_loaded as i32,
+            ],
+        )?;
+        self.refresh_folder_counts(&msg.folder_id)?;
+        Ok(())
+    }
+
+    /// Inserts a lightweight header-only message row without overwriting an already-hydrated message.
+    pub fn upsert_message_header(&self, msg: &MessageDetail) -> Result<()> {
+        let to_json = serde_json::to_string(&msg.to)?;
+        let cc_json = serde_json::to_string(&msg.cc)?;
+        self.conn().execute(
+            "INSERT INTO messages (
+                id, account_id, folder_id, uid, message_id_header, thread_id,
+                subject, from_name, from_addr, to_json, cc_json, date_unix,
+                snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size, body_loaded
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, 0)
+            ON CONFLICT(folder_id, uid) DO NOTHING",
             params![
                 msg.id,
                 msg.account_id,
@@ -106,7 +145,7 @@ impl MailStore {
             .query_row(
                 "SELECT id, account_id, folder_id, uid, message_id_header, thread_id,
                         subject, from_name, from_addr, to_json, cc_json, date_unix,
-                        snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size
+                        snippet, body_text, body_html, is_read, is_starred, has_attachments, raw_size, body_loaded
                  FROM messages
                  WHERE id = ?1",
                 params![message_id],
@@ -137,6 +176,7 @@ impl MailStore {
                         is_starred: row.get::<_, i32>(16)? != 0,
                         has_attachments: row.get::<_, i32>(17)? != 0,
                         raw_size: row.get::<_, i64>(18)? as u64,
+                        body_loaded: row.get::<_, i32>(19)? != 0,
                         attachments: Vec::new(),
                     })
                 },
@@ -225,6 +265,70 @@ impl MailStore {
             |row| row.get(0),
         )?;
         Ok(max_uid.unwrap_or(0))
+    }
+
+    pub fn get_message_imap_location(
+        &self,
+        message_id: &str,
+    ) -> Result<Option<(String, String, String, u32)>> {
+        let row: Option<(String, String, String, u32)> = self
+            .conn()
+            .query_row(
+                "SELECT m.account_id, m.folder_id, f.remote_name, m.uid
+                 FROM messages m
+                 JOIN folders f ON f.id = m.folder_id
+                 WHERE m.id = ?1",
+                params![message_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn min_uid_in_folder(&self, folder_id: &str) -> Result<Option<u32>> {
+        let min_uid: Option<u32> = self.conn().query_row(
+            "SELECT MIN(uid) FROM messages WHERE folder_id = ?1",
+            params![folder_id],
+            |row| row.get(0),
+        )?;
+        Ok(min_uid)
+    }
+
+    pub fn has_message(&self, folder_id: &str, uid: u32) -> Result<bool> {
+        let exists: Option<i32> = self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM messages WHERE folder_id = ?1 AND uid = ?2",
+                params![folder_id, uid],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(exists.is_some())
+    }
+
+    /// Returns `(account_id, remote_folder_name, uid)` for syncing flag/delete/move actions back to IMAP.
+    pub fn get_messages_imap_targets(
+        &self,
+        message_ids: &[String],
+    ) -> Result<Vec<(String, String, u32)>> {
+        let mut out = Vec::new();
+        for id in message_ids {
+            let row: Option<(String, String, u32)> = self
+                .conn()
+                .query_row(
+                    "SELECT m.account_id, f.remote_name, m.uid
+                     FROM messages m
+                     JOIN folders f ON f.id = m.folder_id
+                     WHERE m.id = ?1",
+                    params![id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some(target) = row {
+                out.push(target);
+            }
+        }
+        Ok(out)
     }
 
     pub fn save_attachments(&self, attachments: &[AttachmentMeta]) -> Result<()> {

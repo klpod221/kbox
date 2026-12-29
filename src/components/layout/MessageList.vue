@@ -2,8 +2,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { watch } from "vue";
-import { Mail, Paperclip, Search, Star } from "lucide-vue-next";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { Loader2, Mail, Menu, Paperclip, Search, Star } from "lucide-vue-next";
+import { useViewport } from "../../composables/useViewport";
 import { useAccountsStore } from "../../stores/accounts";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
@@ -14,6 +15,46 @@ import KInput from "../ui/KInput.vue";
 const accountsStore = useAccountsStore();
 const mailStore = useMailStore();
 const uiStore = useUiStore();
+const { mode } = useViewport();
+
+const scrollContainerRef = ref<HTMLElement | null>(null);
+const sentinelRef = ref<HTMLElement | null>(null);
+let observer: IntersectionObserver | null = null;
+
+function setupObserver() {
+  observer?.disconnect();
+  if (!sentinelRef.value || !scrollContainerRef.value) return;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (
+        entries.some((e) => e.isIntersecting) &&
+        !hasSearchFilter.value &&
+        mailStore.hasMoreOlder &&
+        !mailStore.loadingOlder &&
+        !mailStore.loading
+      ) {
+        void mailStore.loadOlderMessages();
+      }
+    },
+    {
+      root: scrollContainerRef.value,
+      rootMargin: "240px",
+    },
+  );
+  observer.observe(sentinelRef.value);
+}
+
+onMounted(() => setupObserver());
+onBeforeUnmount(() => observer?.disconnect());
+watch([sentinelRef, scrollContainerRef], () => setupObserver());
+
+const hasSearchFilter = computed(
+  () =>
+    uiStore.searchQuery.trim().length > 0 ||
+    uiStore.filterUnread ||
+    uiStore.filterStarred ||
+    uiStore.filterAttachments,
+);
 
 watch(
   [
@@ -82,15 +123,28 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
 <template>
   <section class="h-full flex flex-col bg-[var(--k-bg-primary)]">
     <div class="p-3 border-b border-[var(--k-border-subtle)] flex flex-col gap-2">
-      <KInput
-        v-model="uiStore.searchQuery"
-        input-id="kbox-search-input"
-        placeholder="Search messages..."
-      >
-        <template #prefix>
-          <Search class="w-4 h-4 text-[var(--k-text-dim)] shrink-0" />
-        </template>
-      </KInput>
+      <div class="flex items-center gap-2">
+        <button
+          v-if="mode !== 'wide'"
+          type="button"
+          class="w-[var(--k-control-md)] h-[var(--k-control-md)] shrink-0 inline-flex items-center justify-center rounded-[var(--k-radius-md)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] text-[var(--k-text-secondary)] hover:bg-[var(--k-surface-hover)] hover:text-[var(--k-text-primary)] cursor-pointer"
+          title="Open folders"
+          @click="uiStore.drawerOpen = true"
+        >
+          <Menu class="w-4 h-4" />
+        </button>
+        <div class="flex-1 min-w-0">
+          <KInput
+            v-model="uiStore.searchQuery"
+            input-id="kbox-search-input"
+            placeholder="Search messages..."
+          >
+            <template #prefix>
+              <Search class="w-4 h-4 text-[var(--k-text-dim)] shrink-0" />
+            </template>
+          </KInput>
+        </div>
+      </div>
 
       <div class="flex items-center gap-1.5 flex-wrap">
         <button
@@ -132,7 +186,7 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto">
+    <div ref="scrollContainerRef" class="flex-1 overflow-y-auto">
       <template v-if="mailStore.messages.length > 0">
         <KContextMenu
           v-for="msg in mailStore.messages"
@@ -201,15 +255,34 @@ async function onContextSelect(actionId: string, msg: MessageSummary) {
             </p>
           </div>
         </KContextMenu>
+
+        <div
+          v-if="!hasSearchFilter && accountsStore.activeFolderId"
+          ref="sentinelRef"
+          class="px-3 py-3 flex items-center justify-center gap-2 text-[11px] text-[var(--k-text-dim)]"
+        >
+          <template v-if="mailStore.loadingOlder">
+            <Loader2 class="w-3.5 h-3.5 animate-spin text-[var(--k-accent)]" />
+            <span>Loading older messages...</span>
+          </template>
+          <span v-else-if="!mailStore.hasMoreOlder">End of folder</span>
+        </div>
       </template>
 
       <div
         v-else
         class="h-full flex flex-col items-center justify-center p-6 text-center text-[var(--k-text-dim)] gap-2"
       >
-        <Mail class="w-8 h-8 opacity-50" />
+        <Loader2 v-if="uiStore.syncing || mailStore.loading" class="w-6 h-6 animate-spin text-[var(--k-accent)]" />
+        <Mail v-else class="w-8 h-8 opacity-50" />
         <p class="text-[13px] m-0">
-          {{ mailStore.loading ? "Loading messages..." : "No messages to show" }}
+          {{
+            uiStore.syncing
+              ? "Syncing folder..."
+              : mailStore.loading
+                ? "Loading messages..."
+                : "No messages to show"
+          }}
         </p>
       </div>
     </div>

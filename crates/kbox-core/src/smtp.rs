@@ -1,11 +1,14 @@
 // Copyright (C) 2026 Bùi Thanh Xuân (klpod221)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 
 use crate::error::{KBoxError, Result};
 use crate::imap::client::ensure_rustls_provider;
@@ -133,9 +136,9 @@ pub async fn send_email(
     }
 
     let transport = transport_builder.build();
-    transport
-        .send(message)
+    timeout(Duration::from_secs(30), transport.send(message))
         .await
+        .map_err(|_| KBoxError::Smtp("SMTP send timed out after 30s".to_string()))?
         .map_err(|e| KBoxError::Smtp(format!("SMTP send failed: {e}")))?;
 
     Ok(raw)

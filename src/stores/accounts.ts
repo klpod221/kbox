@@ -22,6 +22,7 @@ import type {
   ProviderPreset,
   StartOAuthAccountInput,
 } from "../api/client";
+import { useMailStore } from "./mail";
 import { useUiStore } from "./ui";
 
 export const useAccountsStore = defineStore("accounts", () => {
@@ -49,15 +50,37 @@ export const useAccountsStore = defineStore("accounts", () => {
     }
   }
 
+  async function refreshFolders() {
+    const id = activeAccountId.value;
+    if (!id) return;
+    folders.value = await listFolders(id);
+    if (!activeFolderId.value && folders.value.length > 0) {
+      const inbox = folders.value.find((f) => f.role === "inbox") ?? folders.value[0];
+      activeFolderId.value = inbox.id;
+    }
+  }
+
   async function selectAccount(accountId: string) {
+    const mailStore = useMailStore();
+    const uiStore = useUiStore();
     activeAccountId.value = accountId;
+    mailStore.resetSelection();
+    uiStore.drawerOpen = false;
     folders.value = await listFolders(accountId);
     const inbox = folders.value.find((f) => f.role === "inbox") ?? folders.value[0];
     activeFolderId.value = inbox ? inbox.id : null;
+    if (folders.value.length === 0) {
+      void syncActiveAccount();
+    }
   }
 
   function selectFolder(folderId: string) {
+    const mailStore = useMailStore();
+    const uiStore = useUiStore();
     activeFolderId.value = folderId;
+    mailStore.resetSelection();
+    mailStore.hasMoreOlder = true;
+    uiStore.drawerOpen = false;
     const folder = folders.value.find((f) => f.id === folderId);
     if (folder && folder.total_count === 0) {
       void syncFolder(folderId);
@@ -79,11 +102,13 @@ export const useAccountsStore = defineStore("accounts", () => {
   }
 
   async function deleteAccount(accountId: string) {
+    const mailStore = useMailStore();
     await apiDeleteAccount(accountId);
     if (activeAccountId.value === accountId) {
       activeAccountId.value = null;
       folders.value = [];
       activeFolderId.value = null;
+      mailStore.resetSelection();
     }
     await loadAccounts();
   }
@@ -104,12 +129,20 @@ export const useAccountsStore = defineStore("accounts", () => {
     const id = activeAccountId.value;
     if (!id) return;
     const uiStore = useUiStore();
+    const mailStore = useMailStore();
+    if (uiStore.syncing) return;
+
     uiStore.syncing = true;
     uiStore.syncError = "";
     uiStore.syncStatus = "Syncing folder...";
     try {
       const added = await apiSyncFolder(id, folderId);
-      folders.value = await listFolders(id);
+      if (activeAccountId.value === id) {
+        await refreshFolders();
+        if (activeFolderId.value === folderId) {
+          await mailStore.loadMessages();
+        }
+      }
       uiStore.syncStatus = `Synced (${added} new)`;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -124,15 +157,17 @@ export const useAccountsStore = defineStore("accounts", () => {
     const id = activeAccountId.value;
     if (!id) return;
     const uiStore = useUiStore();
+    const mailStore = useMailStore();
+    if (uiStore.syncing) return;
+
     uiStore.syncing = true;
     uiStore.syncError = "";
     uiStore.syncStatus = "Syncing...";
     try {
       const report = await apiSyncAccount(id);
-      folders.value = await listFolders(id);
-      if (!activeFolderId.value && folders.value.length > 0) {
-        const inbox = folders.value.find((f) => f.role === "inbox") ?? folders.value[0];
-        activeFolderId.value = inbox.id;
+      if (activeAccountId.value === id) {
+        await refreshFolders();
+        await mailStore.loadMessages();
       }
       uiStore.syncStatus = `Synced (${report.messages_added} new)`;
     } catch (err) {
@@ -154,6 +189,7 @@ export const useAccountsStore = defineStore("accounts", () => {
     activeFolder,
     loadPresets,
     loadAccounts,
+    refreshFolders,
     selectAccount,
     selectFolder,
     addImapAccount,

@@ -23,7 +23,8 @@ export interface ComposeContext {
 export const useUiStore = defineStore("ui", () => {
   const theme = ref<"dark" | "light">("dark");
   const accentHex = ref("");
-  const syncIntervalSecs = ref(180);
+  const syncIntervalSecs = ref(60);
+  const syncWindowDays = ref(90);
   const remoteImagesPolicy = ref<"block" | "allow">("block");
   const closeToTray = ref(true);
   const notificationsEnabled = ref(true);
@@ -35,8 +36,9 @@ export const useUiStore = defineStore("ui", () => {
   const settingsTab = ref<SettingsTab>("appearance");
   const composeContext = ref<ComposeContext | null>(null);
 
-  const folderWidth = ref(216);
-  const listWidth = ref(340);
+  const folderWidth = ref(228);
+  const listWidth = ref(330);
+  const drawerOpen = ref(false);
 
   const searchQuery = ref("");
   const filterUnread = ref(false);
@@ -79,6 +81,7 @@ export const useUiStore = defineStore("ui", () => {
     applyTheme(settings.theme === "light" ? "light" : "dark");
     applyAccent(settings.accent_hex ?? "");
     syncIntervalSecs.value = settings.sync_interval_secs;
+    syncWindowDays.value = settings.sync_window_days ?? 90;
     remoteImagesPolicy.value =
       settings.remote_images_policy === "allow" ? "allow" : "block";
     closeToTray.value = settings.close_to_tray;
@@ -94,6 +97,7 @@ export const useUiStore = defineStore("ui", () => {
       theme: theme.value,
       accent_hex: accentHex.value,
       sync_interval_secs: syncIntervalSecs.value,
+      sync_window_days: syncWindowDays.value,
       remote_images_policy: remoteImagesPolicy.value,
       close_to_tray: closeToTray.value,
       notifications_enabled: notificationsEnabled.value,
@@ -113,6 +117,7 @@ export const useUiStore = defineStore("ui", () => {
     theme,
     accentHex,
     syncIntervalSecs,
+    syncWindowDays,
     remoteImagesPolicy,
     closeToTray,
     notificationsEnabled,
@@ -125,6 +130,7 @@ export const useUiStore = defineStore("ui", () => {
     composeContext,
     folderWidth,
     listWidth,
+    drawerOpen,
     searchQuery,
     filterUnread,
     filterStarred,

@@ -6,9 +6,11 @@ import {
   isTauriRuntime,
   type Account,
   type AddImapAccountInput,
+  type Contact,
   type Folder,
   type ProviderPreset,
   type StartOAuthAccountInput,
+  type SyncOlderResult,
   type SyncReport,
 } from "./client";
 
@@ -112,7 +114,7 @@ export async function updateAccountPassword(
 
 export async function syncAccount(accountId: string): Promise<SyncReport> {
   if (!isTauriRuntime()) {
-    return { folders_synced: 0, messages_added: 0 };
+    return { folders_synced: 0, messages_added: 0, new_notices: [] };
   }
   return invoke<SyncReport>("sync_account", { accountId });
 }
@@ -120,4 +122,18 @@ export async function syncAccount(accountId: string): Promise<SyncReport> {
 export async function syncFolder(accountId: string, folderId: string): Promise<number> {
   if (!isTauriRuntime()) return 0;
   return invoke<number>("sync_folder", { accountId, folderId });
+}
+
+export async function syncOlderMessages(
+  accountId: string,
+  folderId: string,
+  limit = 50,
+): Promise<SyncOlderResult> {
+  if (!isTauriRuntime()) return { added: 0, has_more: false };
+  return invoke<SyncOlderResult>("sync_older_messages", { accountId, folderId, limit });
+}
+
+export async function searchContacts(query: string, limit = 10): Promise<Contact[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<Contact[]>("search_contacts", { query, limit });
 }

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use mail_parser::{Addr, MessageParser, MimeHeaders};
-use uuid::Uuid;
 
 use crate::error::{KBoxError, Result};
 use crate::models::{AttachmentMeta, EmailAddress, FolderRole, MessageDetail};
@@ -107,8 +106,9 @@ pub fn parse_raw_message(
 
     let attachments: Vec<AttachmentMeta> = parsed
         .attachments()
-        .map(|att| AttachmentMeta {
-            id: Uuid::new_v4().to_string(),
+        .enumerate()
+        .map(|(idx, att)| AttachmentMeta {
+            id: format!("{msg_id}:att:{idx}"),
             message_id: msg_id.clone(),
             filename: att
                 .attachment_name()
@@ -146,7 +146,73 @@ pub fn parse_raw_message(
         is_starred,
         has_attachments: !attachments.is_empty(),
         raw_size: raw.len() as u64,
+        body_loaded: true,
         attachments,
+    })
+}
+
+/// Parses raw RFC5322 headers into a lightweight `MessageDetail` with `body_loaded = false`.
+pub fn parse_header_only_message(
+    account_id: &str,
+    folder_id: &str,
+    uid: u32,
+    is_read: bool,
+    is_starred: bool,
+    raw_headers: &[u8],
+) -> Result<MessageDetail> {
+    let mut buf = Vec::with_capacity(raw_headers.len() + 4);
+    buf.extend_from_slice(raw_headers);
+    if !buf.ends_with(b"\r\n\r\n") {
+        buf.extend_from_slice(b"\r\n\r\n");
+    }
+    let parsed = MessageParser::default()
+        .parse(&buf)
+        .ok_or_else(|| KBoxError::Imap("failed to parse RFC5322 headers".into()))?;
+
+    let msg_id = format!("{folder_id}:{uid}");
+    let message_id_header = parsed.message_id().unwrap_or("").to_string();
+    let thread_id = parsed
+        .in_reply_to()
+        .as_text()
+        .or_else(|| parsed.message_id())
+        .unwrap_or(&msg_id)
+        .to_string();
+
+    let from_list = map_addresses(parsed.from().and_then(|a| a.as_list()));
+    let (from_name, from_addr) = from_list
+        .first()
+        .map(|a| (a.name.clone(), a.address.clone()))
+        .unwrap_or_default();
+
+    let to = map_addresses(parsed.to().and_then(|a| a.as_list()));
+    let cc = map_addresses(parsed.cc().and_then(|a| a.as_list()));
+    let subject = parsed.subject().unwrap_or("").to_string();
+    let date_unix = parsed.date().map(|d| d.to_timestamp()).unwrap_or(0);
+    let raw_lower = String::from_utf8_lossy(raw_headers).to_ascii_lowercase();
+    let has_attachments = raw_lower.contains("multipart/mixed");
+
+    Ok(MessageDetail {
+        id: msg_id,
+        account_id: account_id.to_string(),
+        folder_id: folder_id.to_string(),
+        uid,
+        message_id_header,
+        thread_id,
+        subject,
+        from_name,
+        from_addr,
+        to,
+        cc,
+        date_unix,
+        snippet: String::new(),
+        body_text: String::new(),
+        body_html: None,
+        is_read,
+        is_starred,
+        has_attachments,
+        raw_size: raw_headers.len() as u64,
+        body_loaded: false,
+        attachments: Vec::new(),
     })
 }
 
@@ -200,5 +266,27 @@ mod tests {
         assert_eq!(detail.attachments[0].filename, "notes.txt");
         assert!(!detail.is_read);
         assert!(detail.is_starred);
+        assert!(detail.body_loaded);
+    }
+
+    #[test]
+    fn parses_header_only_message_without_body() {
+        let headers = concat!(
+            "From: Carol <carol@example.com>\r\n",
+            "To: Dave <dave@example.com>\r\n",
+            "Subject: Header Only\r\n",
+            "Message-ID: <hdr-1@example.com>\r\n",
+            "Date: Mon, 29 Dec 2026 09:00:00 +0000\r\n",
+            "Content-Type: multipart/mixed; boundary=\"x\"\r\n"
+        );
+        let detail =
+            parse_header_only_message("acc-1", "fld-1", 7, true, false, headers.as_bytes()).unwrap();
+        assert!(!detail.body_loaded);
+        assert_eq!(detail.subject, "Header Only");
+        assert_eq!(detail.from_name, "Carol");
+        assert_eq!(detail.from_addr, "carol@example.com");
+        assert!(detail.has_attachments);
+        assert!(detail.body_text.is_empty());
+        assert!(detail.body_html.is_none());
     }
 }

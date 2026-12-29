@@ -58,6 +58,7 @@ pub struct MessageDetail {
     pub is_starred: bool,
     pub has_attachments: bool,
     pub raw_size: u64,
+    pub body_loaded: bool,
     pub attachments: Vec<AttachmentMeta>,
 }
 
