@@ -225,6 +225,7 @@ mod tests {
                 signature: String::new(),
                 oauth_app_id: Some("oa-1".into()),
                 password_id: None,
+                avatar_url: None,
                 created_at_unix: 110,
             })
             .unwrap();
@@ -244,6 +245,7 @@ mod tests {
                 signature: String::new(),
                 oauth_app_id: None,
                 password_id: Some("pw-1".into()),
+                avatar_url: None,
                 created_at_unix: 120,
             })
             .unwrap();

@@ -131,6 +131,16 @@ pub async fn refresh_access_token(
     client_secret: Option<&str>,
     refresh_token: &str,
 ) -> Result<TokenResponse> {
+    refresh_access_token_with_scope(provider, client_id, client_secret, refresh_token, None).await
+}
+
+pub async fn refresh_access_token_with_scope(
+    provider: OAuthProvider,
+    client_id: &str,
+    client_secret: Option<&str>,
+    refresh_token: &str,
+    scope: Option<&str>,
+) -> Result<TokenResponse> {
     let ep = endpoints_for(provider);
     let mut form = vec![
         ("grant_type", "refresh_token"),
@@ -139,6 +149,9 @@ pub async fn refresh_access_token(
     ];
     if let Some(secret) = client_secret.map(str::trim).filter(|s| !s.is_empty()) {
         form.push(("client_secret", secret));
+    }
+    if let Some(sc) = scope.map(str::trim).filter(|s| !s.is_empty()) {
+        form.push(("scope", sc));
     }
 
     let client = reqwest::Client::new();

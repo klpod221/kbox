@@ -10,7 +10,8 @@ use kbox_core::imap::{
 };
 use kbox_core::models::{Account, AccountProvider, AccountSecret, AuthKind, Contact, Folder};
 use kbox_core::oauth::{
-    LoopbackServer, OAuthProvider, build_authorize_url, exchange_code, generate_pkce_pair,
+    LoopbackServer, OAuthProvider, build_authorize_url, exchange_code, fetch_account_avatar,
+    generate_pkce_pair,
 };
 use kbox_core::presets::{ProviderPreset, all_provider_presets};
 use serde::Deserialize;
@@ -80,6 +81,7 @@ fn build_imap_account(
         signature: String::new(),
         oauth_app_id: None,
         password_id,
+        avatar_url: None,
         created_at_unix: Utc::now().timestamp(),
     }
 }
@@ -177,7 +179,8 @@ pub async fn add_imap_account(
         linked_password_id = Some(new_pw_id);
     }
 
-    let account = build_imap_account(account_id, &input, linked_password_id);
+    let mut account = build_imap_account(account_id, &input, linked_password_id);
+    account.avatar_url = fetch_account_avatar(&account, &secret, None).await;
     {
         let store = state.store.lock().map_err(|e| e.to_string())?;
         store.upsert_account(&account).map_err(|e| e.to_string())?;
@@ -314,7 +317,7 @@ pub async fn start_oauth_account(
         None
     };
 
-    let account = Account {
+    let mut account = Account {
         id: Uuid::new_v4().to_string(),
         email: input.email.trim().to_string(),
         display_name,
@@ -329,6 +332,7 @@ pub async fn start_oauth_account(
         signature: String::new(),
         oauth_app_id: final_oauth_app_id,
         password_id: None,
+        avatar_url: None,
         created_at_unix: Utc::now().timestamp(),
     };
 
@@ -337,6 +341,13 @@ pub async fn start_oauth_account(
         refresh_token: token.refresh_token.unwrap_or_default(),
         expires_at_unix: Utc::now().timestamp() + token.expires_in,
     };
+
+    account.avatar_url = fetch_account_avatar(
+        &account,
+        &secret,
+        Some((&client_id, client_secret.as_deref())),
+    )
+    .await;
 
     {
         let store = state.store.lock().map_err(|e| e.to_string())?;
@@ -410,6 +421,22 @@ pub async fn sync_account(
     };
 
     let secret = state.ensure_fresh_secret(&account).await?;
+    if account.avatar_url.is_none() {
+        let oauth_client = match account.auth_kind {
+            AuthKind::OAuth2Outlook => state
+                .resolve_oauth_client(OAuthProvider::Outlook, account.oauth_app_id.as_deref())
+                .ok(),
+            _ => None,
+        };
+        let oauth_ref = oauth_client
+            .as_ref()
+            .map(|(cid, csec)| (cid.as_str(), csec.as_deref()));
+        if let Some(avatar_uri) = fetch_account_avatar(&account, &secret, oauth_ref).await
+            && let Ok(store) = state.store.lock()
+        {
+            let _ = store.update_account_avatar(&account.id, Some(&avatar_uri));
+        }
+    }
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
     let report = sync_account_with_progress(sync_store, &account, &secret, 50, |progress| {

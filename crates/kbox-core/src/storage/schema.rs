@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     signature       TEXT NOT NULL DEFAULT '',
     oauth_app_id    TEXT REFERENCES oauth_apps(id) ON DELETE SET NULL,
     password_id     TEXT REFERENCES saved_passwords(id) ON DELETE SET NULL,
+    avatar_url      TEXT,
     created_at_unix INTEGER NOT NULL
 );
 
@@ -193,6 +194,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "password_id",
         "TEXT REFERENCES saved_passwords(id) ON DELETE SET NULL",
     )?;
+    ensure_column(conn, "accounts", "avatar_url", "TEXT")?;
     ensure_column(
         conn,
         "messages",

@@ -108,6 +108,7 @@ mod tests {
                 signature: String::new(),
                 oauth_app_id: None,
                 password_id: None,
+                avatar_url: None,
                 created_at_unix: 10,
             })
             .unwrap();

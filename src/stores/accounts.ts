@@ -177,6 +177,9 @@ export const useAccountsStore = defineStore("accounts", () => {
     try {
       const report = await apiSyncAccount(id);
       if (activeAccountId.value === id) {
+        if (activeAccount.value && !activeAccount.value.avatar_url) {
+          accounts.value = await listAccounts();
+        }
         await refreshFolders();
         await mailStore.loadMessages();
       }

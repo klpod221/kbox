@@ -4,11 +4,9 @@
 <script setup lang="ts">
 import { Loader2 } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
-import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
 
 const accountsStore = useAccountsStore();
-const mailStore = useMailStore();
 const uiStore = useUiStore();
 </script>
 
@@ -37,9 +35,6 @@ const uiStore = useUiStore();
       <span v-if="accountsStore.activeAccount" class="truncate">
         {{ accountsStore.activeAccount.email }}
       </span>
-    </div>
-    <div class="flex items-center gap-3 shrink-0">
-      <span>{{ mailStore.messages.length }} messages</span>
     </div>
   </footer>
 </template>

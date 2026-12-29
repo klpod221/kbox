@@ -48,6 +48,7 @@ export interface Account {
   signature: string;
   oauth_app_id: string | null;
   password_id: string | null;
+  avatar_url: string | null;
   created_at_unix: number;
 }
 

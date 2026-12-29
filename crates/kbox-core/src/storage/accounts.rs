@@ -14,8 +14,8 @@ impl MailStore {
                 id, email, display_name, provider, auth_kind,
                 imap_host, imap_port, imap_tls,
                 smtp_host, smtp_port, smtp_tls,
-                signature, oauth_app_id, password_id, created_at_unix
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                signature, oauth_app_id, password_id, avatar_url, created_at_unix
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             ON CONFLICT(id) DO UPDATE SET
                 email = excluded.email,
                 display_name = excluded.display_name,
@@ -29,7 +29,8 @@ impl MailStore {
                 smtp_tls = excluded.smtp_tls,
                 signature = excluded.signature,
                 oauth_app_id = excluded.oauth_app_id,
-                password_id = excluded.password_id",
+                password_id = excluded.password_id,
+                avatar_url = COALESCE(excluded.avatar_url, accounts.avatar_url)",
             params![
                 account.id,
                 account.email,
@@ -45,6 +46,7 @@ impl MailStore {
                 account.signature,
                 account.oauth_app_id,
                 account.password_id,
+                account.avatar_url,
                 account.created_at_unix,
             ],
         )?;
@@ -56,7 +58,7 @@ impl MailStore {
             "SELECT id, email, display_name, provider, auth_kind,
                     imap_host, imap_port, imap_tls,
                     smtp_host, smtp_port, smtp_tls,
-                    signature, oauth_app_id, password_id, created_at_unix
+                    signature, oauth_app_id, password_id, avatar_url, created_at_unix
              FROM accounts
              ORDER BY created_at_unix ASC, email ASC",
         )?;
@@ -78,7 +80,8 @@ impl MailStore {
                 signature: row.get(11)?,
                 oauth_app_id: row.get(12)?,
                 password_id: row.get(13)?,
-                created_at_unix: row.get(14)?,
+                avatar_url: row.get(14)?,
+                created_at_unix: row.get(15)?,
             })
         })?;
         let mut accounts = Vec::new();
@@ -110,6 +113,18 @@ impl MailStore {
         self.conn().execute(
             "UPDATE accounts SET display_name = ?1 WHERE id = ?2",
             params![display_name.trim(), account_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_account_avatar(
+        &self,
+        account_id: &str,
+        avatar_url: Option<&str>,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE accounts SET avatar_url = ?1 WHERE id = ?2",
+            params![avatar_url, account_id],
         )?;
         Ok(())
     }
@@ -175,13 +190,27 @@ impl MailStore {
         Ok(())
     }
 
+    pub fn update_folder_uid_validity(&self, folder_id: &str, uid_validity: u32) -> Result<()> {
+        self.conn().execute(
+            "UPDATE folders SET uid_validity = ?1 WHERE id = ?2",
+            params![uid_validity, folder_id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_folders(&self, account_id: &str) -> Result<Vec<Folder>> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, account_id, remote_name, display_name, role, uid_validity, unread_count, total_count
-             FROM folders
-             WHERE account_id = ?1
+            "SELECT f.id, f.account_id, f.remote_name, f.display_name, f.role, f.uid_validity,
+                    CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.folder_id = f.id)
+                         THEN (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.is_read = 0)
+                         ELSE f.unread_count END AS unread_count,
+                    CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.folder_id = f.id)
+                         THEN (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id)
+                         ELSE f.total_count END AS total_count
+             FROM folders f
+             WHERE f.account_id = ?1
              ORDER BY
-               CASE role
+               CASE f.role
                  WHEN 'inbox' THEN 0
                  WHEN 'drafts' THEN 1
                  WHEN 'sent' THEN 2
@@ -190,7 +219,7 @@ impl MailStore {
                  WHEN 'trash' THEN 5
                  ELSE 6
                END,
-               display_name ASC",
+               f.display_name ASC",
         )?;
         let rows = stmt.query_map(params![account_id], |row| {
             let role: String = row.get(4)?;
@@ -247,6 +276,7 @@ mod tests {
             signature: String::new(),
             oauth_app_id: None,
             password_id: None,
+            avatar_url: None,
             created_at_unix: 1,
         };
         store.upsert_account(&acc).unwrap();

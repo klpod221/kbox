@@ -85,6 +85,8 @@ pub struct Account {
     pub oauth_app_id: Option<String>,
     #[serde(default)]
     pub password_id: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
     pub created_at_unix: i64,
 }
 

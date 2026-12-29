@@ -160,7 +160,8 @@ async fn sync_single_folder(
         Err(_) => return Ok((0, Vec::new())),
     };
     folder.uid_validity = mailbox.uid_validity.unwrap_or(0);
-    store.upsert_folder(folder)?;
+    store.update_folder_uid_validity(&folder.id, folder.uid_validity)?;
+    store.refresh_folder_counts(&folder.id)?;
 
     let max_uid = store.max_uid_in_folder(&folder.id)?;
     let fetch_items = "(UID FLAGS BODY.PEEK[])";

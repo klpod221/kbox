@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
+import { ref } from "vue";
 import { Plus, Settings } from "lucide-vue-next";
 import { useAccountsStore } from "../../stores/accounts";
 import { useUiStore } from "../../stores/ui";
@@ -10,6 +11,7 @@ import logoUrl from "../../../assets/logo.svg";
 
 const accountsStore = useAccountsStore();
 const uiStore = useUiStore();
+const failedAvatars = ref<Record<string, boolean>>({});
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email.trim() || "?";
@@ -39,15 +41,28 @@ function initials(name: string, email: string): string {
       >
         <button
           type="button"
-          class="w-9 h-9 rounded-[var(--k-radius-md)] text-[11px] font-semibold flex items-center justify-center border cursor-pointer transition-colors"
+          class="w-9 h-9 rounded-[var(--k-radius-md)] text-[11px] font-semibold flex items-center justify-center overflow-hidden border cursor-pointer transition-colors"
           :class="
-            accountsStore.activeAccountId === account.id
-              ? 'bg-[var(--k-accent)] text-[var(--k-accent-contrast)] border-[var(--k-accent)]'
-              : 'bg-[var(--k-bg-tertiary)] text-[var(--k-text-secondary)] border-[var(--k-border-subtle)] hover:bg-[var(--k-surface-hover)]'
+            account.avatar_url && !failedAvatars[account.id]
+              ? accountsStore.activeAccountId === account.id
+                ? 'ring-2 ring-[var(--k-accent)] border-[var(--k-accent)] bg-[var(--k-bg-tertiary)]'
+                : 'border-[var(--k-border-subtle)] bg-[var(--k-bg-tertiary)] hover:border-[var(--k-border-strong)]'
+              : accountsStore.activeAccountId === account.id
+                ? 'bg-[var(--k-accent)] text-[var(--k-accent-contrast)] border-[var(--k-accent)]'
+                : 'bg-[var(--k-bg-tertiary)] text-[var(--k-text-secondary)] border-[var(--k-border-subtle)] hover:bg-[var(--k-surface-hover)]'
           "
           @click="accountsStore.selectAccount(account.id)"
         >
-          {{ initials(account.display_name, account.email) }}
+          <img
+            v-if="account.avatar_url && !failedAvatars[account.id]"
+            :src="account.avatar_url"
+            :alt="account.display_name || account.email"
+            class="w-full h-full object-cover"
+            @error="failedAvatars[account.id] = true"
+          />
+          <template v-else>
+            {{ initials(account.display_name, account.email) }}
+          </template>
         </button>
       </KTooltip>
 

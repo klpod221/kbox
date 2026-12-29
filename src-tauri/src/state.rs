@@ -178,6 +178,62 @@ impl AppState {
         }
     }
 
+    pub fn resolve_oauth_client(
+        &self,
+        provider: OAuthProvider,
+        oauth_app_id: Option<&str>,
+    ) -> Result<(String, Option<String>), String> {
+        let (setting_key, env_key, legacy_secret_key) = match provider {
+            OAuthProvider::Gmail => (
+                "gmail_client_id",
+                "KBOX_GMAIL_CLIENT_ID",
+                VAULT_KEY_GMAIL_SECRET,
+            ),
+            OAuthProvider::Outlook => (
+                "outlook_client_id",
+                "KBOX_OUTLOOK_CLIENT_ID",
+                VAULT_KEY_OUTLOOK_SECRET,
+            ),
+        };
+
+        let (resolved_client_id, linked_app_id) = {
+            let store = self.store.lock().map_err(|e| e.to_string())?;
+            let linked = oauth_app_id
+                .and_then(|id| store.get_oauth_app(id).ok().flatten())
+                .or_else(|| {
+                    store
+                        .list_oauth_apps()
+                        .ok()
+                        .and_then(|apps| apps.into_iter().find(|a| a.provider == provider))
+                });
+
+            if let Some(app) = linked {
+                (app.client_id, Some(app.id))
+            } else {
+                let legacy = store
+                    .get_setting(setting_key)
+                    .map_err(|e| e.to_string())?
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| std::env::var(env_key).ok().filter(|s| !s.trim().is_empty()))
+                    .ok_or_else(|| {
+                        format!(
+                            "missing OAuth Client ID for {setting_key} (set in Settings → Credentials)"
+                        )
+                    })?;
+                (legacy, None)
+            }
+        };
+
+        let saved_secret = if let Some(app_id) = linked_app_id {
+            self.load_raw_secret(&oauth_app_secret_key(&app_id))?
+                .unwrap_or_default()
+        } else {
+            self.load_oauth_client_secret(legacy_secret_key)?
+        };
+        let client_secret = (!saved_secret.trim().is_empty()).then_some(saved_secret);
+        Ok((resolved_client_id, client_secret))
+    }
+
     pub async fn ensure_fresh_secret(&self, account: &Account) -> Result<AccountSecret, String> {
         let secret = self
             .load_secret(&account.id)?
@@ -195,58 +251,15 @@ impl AppState {
                     return Ok(secret);
                 }
 
-                let (provider, setting_key, env_key, legacy_secret_key) = match account.auth_kind {
-                    AuthKind::OAuth2Gmail => (
-                        OAuthProvider::Gmail,
-                        "gmail_client_id",
-                        "KBOX_GMAIL_CLIENT_ID",
-                        VAULT_KEY_GMAIL_SECRET,
-                    ),
-                    AuthKind::OAuth2Outlook => (
-                        OAuthProvider::Outlook,
-                        "outlook_client_id",
-                        "KBOX_OUTLOOK_CLIENT_ID",
-                        VAULT_KEY_OUTLOOK_SECRET,
-                    ),
+                let provider = match account.auth_kind {
+                    AuthKind::OAuth2Gmail => OAuthProvider::Gmail,
+                    AuthKind::OAuth2Outlook => OAuthProvider::Outlook,
                     AuthKind::ImapPassword => return Ok(secret),
                 };
 
-                let (resolved_client_id, linked_app_id) = {
-                    let store = self.store.lock().map_err(|e| e.to_string())?;
-                    let linked = account
-                        .oauth_app_id
-                        .as_deref()
-                        .and_then(|id| store.get_oauth_app(id).ok().flatten())
-                        .or_else(|| {
-                            store
-                                .list_oauth_apps()
-                                .ok()
-                                .and_then(|apps| apps.into_iter().find(|a| a.provider == provider))
-                        });
-
-                    if let Some(app) = linked {
-                        (app.client_id, Some(app.id))
-                    } else {
-                        let legacy = store
-                            .get_setting(setting_key)
-                            .map_err(|e| e.to_string())?
-                            .filter(|s| !s.trim().is_empty())
-                            .or_else(|| std::env::var(env_key).ok().filter(|s| !s.trim().is_empty()))
-                            .ok_or_else(|| {
-                                format!("missing OAuth Client ID for {setting_key} (set in Settings → Credentials)")
-                            })?;
-                        (legacy, None)
-                    }
-                };
-
-                let saved_secret = if let Some(app_id) = linked_app_id {
-                    self.load_raw_secret(&oauth_app_secret_key(&app_id))?
-                        .unwrap_or_default()
-                } else {
-                    self.load_oauth_client_secret(legacy_secret_key)?
-                };
-                let client_secret =
-                    (!saved_secret.trim().is_empty()).then_some(saved_secret.as_str());
+                let (resolved_client_id, saved_secret) =
+                    self.resolve_oauth_client(provider, account.oauth_app_id.as_deref())?;
+                let client_secret = saved_secret.as_deref();
 
                 let token =
                     refresh_access_token(provider, &resolved_client_id, client_secret, refresh_token)
