@@ -4,17 +4,21 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use kbox_core::imap::{SyncReport, sync_account as core_sync_account, test_imap_connection};
+use kbox_core::imap::{
+    SyncReport, sync_account as core_sync_account, sync_folder as core_sync_folder,
+    test_imap_connection,
+};
 use kbox_core::models::{Account, AccountProvider, AccountSecret, AuthKind, Folder};
 use kbox_core::oauth::{
     LoopbackServer, OAuthProvider, build_authorize_url, exchange_code, generate_pkce_pair,
 };
 use kbox_core::presets::{ProviderPreset, all_provider_presets};
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_notification::NotificationExt;
 use uuid::Uuid;
 
-use crate::state::AppState;
+use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddImapAccountInput {
@@ -158,29 +162,40 @@ pub async fn start_oauth_account(
     .await
     .map_err(|e| e.to_string())?;
 
-    let (provider, auth_kind, imap_host, imap_port, smtp_host, smtp_port, smtp_tls, setting_key) =
-        match input.provider {
-            OAuthProvider::Gmail => (
-                AccountProvider::Gmail,
-                AuthKind::OAuth2Gmail,
-                "imap.gmail.com",
-                993,
-                "smtp.gmail.com",
-                465,
-                true,
-                "gmail_client_id",
-            ),
-            OAuthProvider::Outlook => (
-                AccountProvider::Outlook,
-                AuthKind::OAuth2Outlook,
-                "outlook.office365.com",
-                993,
-                "smtp.office365.com",
-                587,
-                false,
-                "outlook_client_id",
-            ),
-        };
+    let (
+        provider,
+        auth_kind,
+        imap_host,
+        imap_port,
+        smtp_host,
+        smtp_port,
+        smtp_tls,
+        setting_key,
+        secret_key,
+    ) = match input.provider {
+        OAuthProvider::Gmail => (
+            AccountProvider::Gmail,
+            AuthKind::OAuth2Gmail,
+            "imap.gmail.com",
+            993,
+            "smtp.gmail.com",
+            465,
+            true,
+            "gmail_client_id",
+            VAULT_KEY_GMAIL_SECRET,
+        ),
+        OAuthProvider::Outlook => (
+            AccountProvider::Outlook,
+            AuthKind::OAuth2Outlook,
+            "outlook.office365.com",
+            993,
+            "smtp.office365.com",
+            587,
+            false,
+            "outlook_client_id",
+            VAULT_KEY_OUTLOOK_SECRET,
+        ),
+    };
 
     let display_name = if input.display_name.trim().is_empty() {
         input.email.trim().to_string()
@@ -216,6 +231,13 @@ pub async fn start_oauth_account(
         let _ = store.set_setting(setting_key, &client_id);
     }
     state.save_secret(&account.id, &secret)?;
+    if let Some(cs) = input
+        .client_secret
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        state.save_oauth_client_secret(secret_key, cs)?;
+    }
 
     Ok(account)
 }
@@ -246,9 +268,56 @@ pub fn update_account_signature(
 
 #[tauri::command]
 pub async fn sync_account(
+    app: AppHandle,
     state: State<'_, AppState>,
     account_id: String,
 ) -> Result<SyncReport, String> {
+    let (account, had_messages_before, notifications_enabled) = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        let account = store
+            .list_accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(|| format!("account not found: {account_id}"))?;
+        let had = store
+            .list_folders(&account_id)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|f| f.total_count > 0);
+        let notif = store
+            .get_setting("notifications_enabled")
+            .map_err(|e| e.to_string())?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+        (account, had, notif)
+    };
+
+    let secret = state.ensure_fresh_secret(&account).await?;
+    let sync_store =
+        kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
+    let report = core_sync_account(sync_store, &account, &secret, 30)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if had_messages_before && report.messages_added > 0 && notifications_enabled {
+        let suffix = if report.messages_added == 1 { "" } else { "s" };
+        let body = format!(
+            "{} new message{suffix} for {}",
+            report.messages_added, account.email
+        );
+        let _ = app.notification().builder().title("KBox").body(body).show();
+    }
+
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn sync_folder(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder_id: String,
+) -> Result<usize, String> {
     let account = {
         let store = state.store.lock().map_err(|e| e.to_string())?;
         store
@@ -262,7 +331,36 @@ pub async fn sync_account(
     let secret = state.ensure_fresh_secret(&account).await?;
     let sync_store =
         kbox_core::storage::MailStore::open(state.db_path()).map_err(|e| e.to_string())?;
-    core_sync_account(sync_store, &account, &secret, 50)
+    core_sync_folder(sync_store, &account, &secret, &folder_id, 30)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_account_password(
+    state: State<'_, AppState>,
+    account_id: String,
+    password: String,
+) -> Result<(), String> {
+    if password.is_empty() {
+        return Err("Password cannot be empty.".to_string());
+    }
+    let account = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store
+            .list_accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(|| format!("account not found: {account_id}"))?
+    };
+    let secret = AccountSecret::Password {
+        imap_password: password.clone(),
+        smtp_password: password,
+    };
+    test_imap_connection(&account, &secret)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.save_secret(&account_id, &secret)?;
+    Ok(())
 }

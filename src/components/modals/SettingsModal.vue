@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
 import { reactive, ref, watch } from "vue";
-import { CheckCircle2, ExternalLink, Loader2, Plus, Trash2 } from "lucide-vue-next";
+import { CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, Plus, Trash2 } from "lucide-vue-next";
 import { checkForUpdates, openExternalUrl } from "../../api/settings";
 import type { UpdateInfo } from "../../api/client";
 import { useAccountsStore } from "../../stores/accounts";
@@ -27,7 +27,14 @@ const uiStore = useUiStore();
 
 const tab = ref<SettingsTab>("general");
 const signatureDrafts = reactive<Record<string, string>>({});
+const passwordDrafts = reactive<Record<string, string>>({});
 const savedSigId = ref<string | null>(null);
+const savedPwId = ref<string | null>(null);
+const pwBusyId = ref<string | null>(null);
+const pwError = reactive<Record<string, string>>({});
+
+const showGmailSecret = ref(false);
+const showOutlookSecret = ref(false);
 
 const checkingUpdate = ref(false);
 const updateInfo = ref<UpdateInfo | null>(null);
@@ -47,8 +54,11 @@ watch(
     if (!isOpen) return;
     updateError.value = "";
     savedSigId.value = null;
+    savedPwId.value = null;
     for (const acc of accountsStore.accounts) {
       signatureDrafts[acc.id] = acc.signature;
+      passwordDrafts[acc.id] = "";
+      pwError[acc.id] = "";
     }
   },
 );
@@ -59,6 +69,28 @@ async function onSaveSignature(accountId: string) {
   setTimeout(() => {
     if (savedSigId.value === accountId) savedSigId.value = null;
   }, 1500);
+}
+
+async function onUpdatePassword(accountId: string) {
+  const pw = passwordDrafts[accountId] ?? "";
+  pwError[accountId] = "";
+  if (!pw) {
+    pwError[accountId] = "Enter a new password.";
+    return;
+  }
+  pwBusyId.value = accountId;
+  try {
+    await accountsStore.updatePassword(accountId, pw);
+    passwordDrafts[accountId] = "";
+    savedPwId.value = accountId;
+    setTimeout(() => {
+      if (savedPwId.value === accountId) savedPwId.value = null;
+    }, 1500);
+  } catch (err) {
+    pwError[accountId] = err instanceof Error ? err.message : String(err);
+  } finally {
+    pwBusyId.value = null;
+  }
 }
 
 async function onRemoveAccount(accountId: string) {
@@ -166,18 +198,47 @@ async function onSave() {
             </KButton>
           </div>
         </div>
+
+        <label class="flex items-center justify-between gap-4 cursor-pointer select-none">
+          <span class="text-[13px] text-[var(--k-text-primary)]">
+            Run in background when closed (system tray)
+          </span>
+          <input
+            v-model="uiStore.closeToTray"
+            type="checkbox"
+            class="w-4 h-4 accent-[var(--k-accent)] cursor-pointer"
+          />
+        </label>
+
+        <label class="flex items-center justify-between gap-4 cursor-pointer select-none">
+          <span class="text-[13px] text-[var(--k-text-primary)]">
+            Desktop notifications for new mail
+          </span>
+          <input
+            v-model="uiStore.notificationsEnabled"
+            type="checkbox"
+            class="w-4 h-4 accent-[var(--k-accent)] cursor-pointer"
+          />
+        </label>
       </div>
 
       <div v-else-if="tab === 'accounts'" class="flex flex-col gap-3">
         <div
           v-for="acc in accountsStore.accounts"
           :key="acc.id"
-          class="p-3 rounded-[var(--k-radius-md)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] flex flex-col gap-2"
+          class="p-3 rounded-[var(--k-radius-md)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] flex flex-col gap-3"
         >
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0">
-              <div class="text-[13px] font-medium truncate text-[var(--k-text-primary)]">
-                {{ acc.display_name }}
+              <div class="flex items-center gap-2">
+                <span class="text-[13px] font-medium truncate text-[var(--k-text-primary)]">
+                  {{ acc.display_name }}
+                </span>
+                <span
+                  class="text-[10px] px-1.5 py-0.5 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-secondary)] border border-[var(--k-border-subtle)] text-[var(--k-text-muted)] shrink-0"
+                >
+                  {{ acc.auth_kind === "imap_password" ? "App Password" : "OAuth2" }}
+                </span>
               </div>
               <div class="text-[12px] text-[var(--k-text-muted)] truncate">
                 {{ acc.email }}
@@ -189,7 +250,41 @@ async function onSave() {
             </KButton>
           </div>
 
-          <div class="flex flex-col gap-1.5">
+          <div
+            v-if="acc.auth_kind === 'imap_password'"
+            class="flex flex-col gap-1.5 pt-2 border-t border-[var(--k-border-subtle)]"
+          >
+            <label class="text-[11px] text-[var(--k-text-muted)]">App Password</label>
+            <div class="flex gap-2">
+              <KInput
+                v-model="passwordDrafts[acc.id]"
+                type="password"
+                placeholder="Enter new password / app password"
+                class="flex-1"
+              />
+              <KButton
+                variant="secondary"
+                size="sm"
+                :disabled="pwBusyId === acc.id"
+                @click="onUpdatePassword(acc.id)"
+              >
+                <Loader2 v-if="pwBusyId === acc.id" class="w-3 h-3 animate-spin" />
+                <span>Update</span>
+              </KButton>
+            </div>
+            <span
+              v-if="savedPwId === acc.id"
+              class="inline-flex items-center gap-1 text-[11px] text-[var(--k-success)]"
+            >
+              <CheckCircle2 class="w-3 h-3" />
+              Password updated
+            </span>
+            <span v-if="pwError[acc.id]" class="text-[11px] text-[var(--k-danger-solid)]">
+              {{ pwError[acc.id] }}
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2 border-t border-[var(--k-border-subtle)]">
             <label class="text-[11px] text-[var(--k-text-muted)]">Signature</label>
             <textarea
               v-model="signatureDrafts[acc.id]"
@@ -229,14 +324,63 @@ async function onSave() {
         </KButton>
       </div>
 
-      <div v-else-if="tab === 'oauth'" class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] text-[var(--k-text-muted)]">Gmail Client ID</label>
-          <KInput v-model="uiStore.gmailClientId" placeholder="Optional" />
+      <div v-else-if="tab === 'oauth'" class="flex flex-col gap-4">
+        <div class="flex flex-col gap-2">
+          <div class="text-[12px] font-medium text-[var(--k-text-primary)]">Gmail</div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[11px] text-[var(--k-text-muted)]">Client ID</label>
+            <KInput v-model="uiStore.gmailClientId" placeholder="Optional" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[11px] text-[var(--k-text-muted)]">Client Secret</label>
+            <KInput
+              v-model="uiStore.gmailClientSecret"
+              :type="showGmailSecret ? 'text' : 'password'"
+              placeholder="Optional"
+            >
+              <template #suffix>
+                <button
+                  type="button"
+                  class="cursor-pointer text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)]"
+                  @click="showGmailSecret = !showGmailSecret"
+                >
+                  <EyeOff v-if="showGmailSecret" class="w-3.5 h-3.5" />
+                  <Eye v-else class="w-3.5 h-3.5" />
+                </button>
+              </template>
+            </KInput>
+          </div>
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] text-[var(--k-text-muted)]">Outlook Client ID</label>
-          <KInput v-model="uiStore.outlookClientId" placeholder="Optional" />
+
+        <div class="h-px bg-[var(--k-border-subtle)]" />
+
+        <div class="flex flex-col gap-2">
+          <div class="text-[12px] font-medium text-[var(--k-text-primary)]">
+            Outlook / Microsoft 365
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[11px] text-[var(--k-text-muted)]">Client ID</label>
+            <KInput v-model="uiStore.outlookClientId" placeholder="Optional" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[11px] text-[var(--k-text-muted)]">Client Secret</label>
+            <KInput
+              v-model="uiStore.outlookClientSecret"
+              :type="showOutlookSecret ? 'text' : 'password'"
+              placeholder="Optional"
+            >
+              <template #suffix>
+                <button
+                  type="button"
+                  class="cursor-pointer text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)]"
+                  @click="showOutlookSecret = !showOutlookSecret"
+                >
+                  <EyeOff v-if="showOutlookSecret" class="w-3.5 h-3.5" />
+                  <Eye v-else class="w-3.5 h-3.5" />
+                </button>
+              </template>
+            </KInput>
+          </div>
         </div>
       </div>
 
@@ -244,7 +388,7 @@ async function onSave() {
         <div class="flex items-center justify-between">
           <div>
             <div class="text-[14px] font-semibold text-[var(--k-text-primary)]">KBox</div>
-            <div class="text-[12px] text-[var(--k-text-muted)]">Version 0.1.0</div>
+            <div class="text-[12px] text-[var(--k-text-muted)]">Version 0.1.0-pre.1</div>
           </div>
           <KButton variant="secondary" size="sm" :disabled="checkingUpdate" @click="onCheckUpdates">
             <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />

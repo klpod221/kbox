@@ -17,8 +17,12 @@ export const useUiStore = defineStore("ui", () => {
   const theme = ref<"dark" | "light">("dark");
   const syncIntervalSecs = ref(180);
   const remoteImagesPolicy = ref<"block" | "allow">("block");
+  const closeToTray = ref(true);
+  const notificationsEnabled = ref(true);
   const gmailClientId = ref("");
+  const gmailClientSecret = ref("");
   const outlookClientId = ref("");
+  const outlookClientSecret = ref("");
   const activeModal = ref<ActiveModal>(null);
   const composeContext = ref<ComposeContext | null>(null);
 
@@ -50,8 +54,12 @@ export const useUiStore = defineStore("ui", () => {
     syncIntervalSecs.value = settings.sync_interval_secs;
     remoteImagesPolicy.value =
       settings.remote_images_policy === "allow" ? "allow" : "block";
+    closeToTray.value = settings.close_to_tray;
+    notificationsEnabled.value = settings.notifications_enabled;
     gmailClientId.value = settings.gmail_client_id;
+    gmailClientSecret.value = settings.gmail_client_secret;
     outlookClientId.value = settings.outlook_client_id;
+    outlookClientSecret.value = settings.outlook_client_secret;
   }
 
   async function saveSettings() {
@@ -59,8 +67,12 @@ export const useUiStore = defineStore("ui", () => {
       theme: theme.value,
       sync_interval_secs: syncIntervalSecs.value,
       remote_images_policy: remoteImagesPolicy.value,
+      close_to_tray: closeToTray.value,
+      notifications_enabled: notificationsEnabled.value,
       gmail_client_id: gmailClientId.value,
+      gmail_client_secret: gmailClientSecret.value,
       outlook_client_id: outlookClientId.value,
+      outlook_client_secret: outlookClientSecret.value,
     });
   }
 
@@ -73,8 +85,12 @@ export const useUiStore = defineStore("ui", () => {
     theme,
     syncIntervalSecs,
     remoteImagesPolicy,
+    closeToTray,
+    notificationsEnabled,
     gmailClientId,
+    gmailClientSecret,
     outlookClientId,
+    outlookClientSecret,
     activeModal,
     composeContext,
     folderWidth,

@@ -141,8 +141,12 @@ export interface AppSettings {
   theme: "dark" | "light";
   sync_interval_secs: number;
   remote_images_policy: "block" | "allow";
+  close_to_tray: boolean;
+  notifications_enabled: boolean;
   gmail_client_id: string;
+  gmail_client_secret: string;
   outlook_client_id: string;
+  outlook_client_secret: string;
 }
 
 export interface UpdateInfo {

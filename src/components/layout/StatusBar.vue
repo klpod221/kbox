@@ -26,7 +26,6 @@ const uiStore = useUiStore();
     </div>
     <div class="flex items-center gap-3 shrink-0">
       <span>{{ mailStore.messages.length }} messages</span>
-      <span class="uppercase">{{ uiStore.theme }}</span>
     </div>
   </footer>
 </template>

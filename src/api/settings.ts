@@ -10,8 +10,12 @@ export async function getAppSettings(): Promise<AppSettings> {
       theme: "dark",
       sync_interval_secs: 180,
       remote_images_policy: "block",
+      close_to_tray: true,
+      notifications_enabled: true,
       gmail_client_id: "",
+      gmail_client_secret: "",
       outlook_client_id: "",
+      outlook_client_secret: "",
     };
   }
   return invoke<AppSettings>("get_app_settings");

@@ -12,6 +12,9 @@ use kbox_core::storage::MailStore;
 use kbox_core::vault::CredentialVault;
 use uuid::Uuid;
 
+pub const VAULT_KEY_GMAIL_SECRET: &str = "__oauth_secret_gmail";
+pub const VAULT_KEY_OUTLOOK_SECRET: &str = "__oauth_secret_outlook";
+
 pub struct AppState {
     pub store: Mutex<MailStore>,
     db_path: PathBuf,
@@ -63,6 +66,25 @@ impl AppState {
         vault.delete_secret(account_id).map_err(|e| e.to_string())
     }
 
+    pub fn save_oauth_client_secret(&self, key: &str, secret: &str) -> Result<(), String> {
+        let _guard = self.vault_lock.lock().map_err(|e| e.to_string())?;
+        let mut vault = CredentialVault::open_or_create(&self.vault_path, &self.vault_key)
+            .map_err(|e| e.to_string())?;
+        let trimmed = secret.trim();
+        if trimmed.is_empty() {
+            vault.remove_raw(key).map_err(|e| e.to_string())
+        } else {
+            vault.set_raw(key, trimmed).map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn load_oauth_client_secret(&self, key: &str) -> Result<String, String> {
+        let _guard = self.vault_lock.lock().map_err(|e| e.to_string())?;
+        let vault = CredentialVault::open_or_create(&self.vault_path, &self.vault_key)
+            .map_err(|e| e.to_string())?;
+        Ok(vault.get_raw(key).unwrap_or("").to_string())
+    }
+
     pub async fn ensure_fresh_secret(&self, account: &Account) -> Result<AccountSecret, String> {
         let secret = self
             .load_secret(&account.id)?
@@ -80,16 +102,18 @@ impl AppState {
                     return Ok(secret);
                 }
 
-                let (provider, setting_key, env_key) = match account.auth_kind {
+                let (provider, setting_key, env_key, secret_key) = match account.auth_kind {
                     AuthKind::OAuth2Gmail => (
                         OAuthProvider::Gmail,
                         "gmail_client_id",
                         "KBOX_GMAIL_CLIENT_ID",
+                        VAULT_KEY_GMAIL_SECRET,
                     ),
                     AuthKind::OAuth2Outlook => (
                         OAuthProvider::Outlook,
                         "outlook_client_id",
                         "KBOX_OUTLOOK_CLIENT_ID",
+                        VAULT_KEY_OUTLOOK_SECRET,
                     ),
                     AuthKind::ImapPassword => return Ok(secret),
                 };
@@ -105,8 +129,10 @@ impl AppState {
                             format!("missing OAuth Client ID for {setting_key} (set in Settings)")
                         })?
                 };
+                let saved_secret = self.load_oauth_client_secret(secret_key)?;
+                let client_secret = (!saved_secret.trim().is_empty()).then_some(saved_secret.as_str());
 
-                let token = refresh_access_token(provider, &client_id, None, refresh_token)
+                let token = refresh_access_token(provider, &client_id, client_secret, refresh_token)
                     .await
                     .map_err(|e| e.to_string())?;
                 let refreshed = AccountSecret::OAuth2 {

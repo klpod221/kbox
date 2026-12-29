@@ -6,11 +6,22 @@ pub mod state;
 
 use kbox_core::storage::MailStore;
 use state::AppState;
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, WindowEvent};
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join("kbox.db");
@@ -18,7 +29,53 @@ pub fn run() {
                 .map_err(|e| std::io::Error::other(format!("failed to open mail store: {e}")))?;
             let state = AppState::new(store, &data_dir).map_err(std::io::Error::other)?;
             app.manage(state);
+
+            let show_item = MenuItem::with_id(app, "show", "Open KBox", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("KBox")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            tray_builder.build(app)?;
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let close_to_tray = window
+                    .try_state::<AppState>()
+                    .and_then(|state| {
+                        let store = state.store.lock().ok()?;
+                        store.get_setting("close_to_tray").ok().flatten()
+                    })
+                    .map(|v| v != "false")
+                    .unwrap_or(true);
+                if close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::accounts::list_provider_presets,
@@ -29,7 +86,9 @@ pub fn run() {
             commands::accounts::start_oauth_account,
             commands::accounts::delete_account,
             commands::accounts::update_account_signature,
+            commands::accounts::update_account_password,
             commands::accounts::sync_account,
+            commands::accounts::sync_folder,
             commands::mail::list_messages,
             commands::mail::get_message,
             commands::mail::search_messages,

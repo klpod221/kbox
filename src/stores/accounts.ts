@@ -11,6 +11,8 @@ import {
   listProviderPresets,
   startOAuthAccount as apiStartOAuthAccount,
   syncAccount as apiSyncAccount,
+  syncFolder as apiSyncFolder,
+  updateAccountPassword as apiUpdateAccountPassword,
   updateAccountSignature as apiUpdateAccountSignature,
 } from "../api/accounts";
 import type {
@@ -56,6 +58,10 @@ export const useAccountsStore = defineStore("accounts", () => {
 
   function selectFolder(folderId: string) {
     activeFolderId.value = folderId;
+    const folder = folders.value.find((f) => f.id === folderId);
+    if (folder && folder.total_count === 0) {
+      void syncFolder(folderId);
+    }
   }
 
   async function addImapAccount(input: AddImapAccountInput): Promise<Account> {
@@ -87,6 +93,30 @@ export const useAccountsStore = defineStore("accounts", () => {
     const target = accounts.value.find((a) => a.id === accountId);
     if (target) {
       target.signature = signature;
+    }
+  }
+
+  async function updatePassword(accountId: string, password: string) {
+    await apiUpdateAccountPassword(accountId, password);
+  }
+
+  async function syncFolder(folderId: string) {
+    const id = activeAccountId.value;
+    if (!id) return;
+    const uiStore = useUiStore();
+    uiStore.syncing = true;
+    uiStore.syncError = "";
+    uiStore.syncStatus = "Syncing folder...";
+    try {
+      const added = await apiSyncFolder(id, folderId);
+      folders.value = await listFolders(id);
+      uiStore.syncStatus = `Synced (${added} new)`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      uiStore.syncError = msg;
+      uiStore.syncStatus = "Sync failed";
+    } finally {
+      uiStore.syncing = false;
     }
   }
 
@@ -130,6 +160,8 @@ export const useAccountsStore = defineStore("accounts", () => {
     startOAuthAccount,
     deleteAccount,
     saveSignature,
+    updatePassword,
     syncActiveAccount,
+    syncFolder,
   };
 });

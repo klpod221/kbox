@@ -3,7 +3,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { CheckCircle2, Loader2 } from "lucide-vue-next";
+import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-vue-next";
 import { testAccountConnection } from "../../api/accounts";
 import type { OAuthProvider, ProviderPreset } from "../../api/client";
 import { useAccountsStore } from "../../stores/accounts";
@@ -33,6 +33,7 @@ const displayName = ref("");
 const password = ref("");
 const clientId = ref("");
 const clientSecret = ref("");
+const showClientSecret = ref(false);
 
 const imapHost = ref("imap.gmail.com");
 const imapPort = ref("993");
@@ -55,13 +56,20 @@ watch(
   () => props.open,
   async (isOpen) => {
     if (!isOpen) return;
+    email.value = "";
+    displayName.value = "";
+    password.value = "";
     errorMsg.value = "";
     statusMsg.value = "";
+    busy.value = false;
+    showClientSecret.value = false;
+
     if (accountsStore.presets.length === 0) {
       await accountsStore.loadPresets();
     }
-    if (!selectedProvider.value && accountsStore.presets.length > 0) {
-      selectPreset(accountsStore.presets[0]);
+    const target = selectedProvider.value ?? accountsStore.presets[0];
+    if (target) {
+      selectPreset(target);
     }
   },
 );
@@ -79,8 +87,13 @@ function selectPreset(preset: ProviderPreset) {
 
   if (preset.supports_oauth2) {
     authMode.value = "oauth2";
-    clientId.value =
-      preset.provider === "gmail" ? uiStore.gmailClientId : uiStore.outlookClientId;
+    if (preset.provider === "gmail") {
+      clientId.value = uiStore.gmailClientId;
+      clientSecret.value = uiStore.gmailClientSecret;
+    } else {
+      clientId.value = uiStore.outlookClientId;
+      clientSecret.value = uiStore.outlookClientSecret;
+    }
   } else {
     authMode.value = "password";
   }
@@ -125,12 +138,11 @@ async function onSubmitImap() {
   busy.value = true;
   try {
     await accountsStore.addImapAccount(buildImapInput());
+    busy.value = false;
     emit("update:open", false);
-    await accountsStore.syncActiveAccount();
-    await mailStore.loadMessages();
+    void accountsStore.syncActiveAccount().then(() => mailStore.loadMessages());
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : String(err);
-  } finally {
     busy.value = false;
   }
 }
@@ -154,13 +166,13 @@ async function onSubmitOAuth() {
       client_id: clientId.value.trim(),
       client_secret: clientSecret.value.trim() || undefined,
     });
+    await uiStore.loadSettings();
+    busy.value = false;
     emit("update:open", false);
-    await accountsStore.syncActiveAccount();
-    await mailStore.loadMessages();
+    void accountsStore.syncActiveAccount().then(() => mailStore.loadMessages());
   } catch (err) {
     statusMsg.value = "";
     errorMsg.value = err instanceof Error ? err.message : String(err);
-  } finally {
     busy.value = false;
   }
 }
@@ -250,9 +262,24 @@ async function onSubmitOAuth() {
         </div>
         <div class="flex flex-col gap-1">
           <label class="text-[12px] text-[var(--k-text-muted)]">
-            Client Secret (optional)
+            {{ selectedProvider.provider === "gmail" ? "Client Secret" : "Client Secret (optional)" }}
           </label>
-          <KInput v-model="clientSecret" type="password" placeholder="Optional" />
+          <KInput
+            v-model="clientSecret"
+            :type="showClientSecret ? 'text' : 'password'"
+            :placeholder="selectedProvider.provider === 'gmail' ? 'Required for Google OAuth2' : 'Optional'"
+          >
+            <template #suffix>
+              <button
+                type="button"
+                class="cursor-pointer text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)]"
+                @click="showClientSecret = !showClientSecret"
+              >
+                <EyeOff v-if="showClientSecret" class="w-3.5 h-3.5" />
+                <Eye v-else class="w-3.5 h-3.5" />
+              </button>
+            </template>
+          </KInput>
         </div>
       </template>
 

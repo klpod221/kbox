@@ -25,6 +25,9 @@ const uiStore = useUiStore();
 
 async function onSync() {
   await accountsStore.syncActiveAccount();
+  if (accountsStore.activeFolder && accountsStore.activeFolder.role !== "inbox") {
+    await accountsStore.syncFolder(accountsStore.activeFolder.id);
+  }
   await mailStore.loadMessages();
 }
 
@@ -98,6 +101,17 @@ function iconForRole(role: FolderRole) {
           </span>
         </button>
       </template>
+
+      <div
+        v-else-if="accountsStore.activeAccount"
+        class="px-2.5 py-6 text-center text-[12px] text-[var(--k-text-dim)]"
+      >
+        {{
+          uiStore.syncing
+            ? "Syncing folders..."
+            : "No folders synced yet. Click refresh above."
+        }}
+      </div>
 
       <div
         v-else

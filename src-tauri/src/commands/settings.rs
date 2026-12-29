@@ -5,11 +5,13 @@ use klpod221_core::{UpdateInfo, check_github_latest};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
 
 const KEY_THEME: &str = "theme";
 const KEY_SYNC_INTERVAL_SECS: &str = "sync_interval_secs";
 const KEY_REMOTE_IMAGES_POLICY: &str = "remote_images_policy";
+const KEY_CLOSE_TO_TRAY: &str = "close_to_tray";
+const KEY_NOTIFICATIONS_ENABLED: &str = "notifications_enabled";
 const KEY_GMAIL_CLIENT_ID: &str = "gmail_client_id";
 const KEY_OUTLOOK_CLIENT_ID: &str = "outlook_client_id";
 
@@ -18,41 +20,81 @@ pub struct AppSettings {
     pub theme: String,
     pub sync_interval_secs: u32,
     pub remote_images_policy: String,
+    pub close_to_tray: bool,
+    pub notifications_enabled: bool,
     pub gmail_client_id: String,
+    pub gmail_client_secret: String,
     pub outlook_client_id: String,
+    pub outlook_client_secret: String,
 }
 
 #[tauri::command]
 pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    let store = state.store.lock().map_err(|e| e.to_string())?;
-    let theme = store
-        .get_setting(KEY_THEME)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "dark".to_string());
-    let sync_interval_secs = store
-        .get_setting(KEY_SYNC_INTERVAL_SECS)
-        .map_err(|e| e.to_string())?
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(180);
-    let remote_images_policy = store
-        .get_setting(KEY_REMOTE_IMAGES_POLICY)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "block".to_string());
-    let gmail_client_id = store
-        .get_setting(KEY_GMAIL_CLIENT_ID)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    let outlook_client_id = store
-        .get_setting(KEY_OUTLOOK_CLIENT_ID)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+    let (
+        theme,
+        sync_interval_secs,
+        remote_images_policy,
+        close_to_tray,
+        notifications_enabled,
+        gmail_client_id,
+        outlook_client_id,
+    ) = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        let theme = store
+            .get_setting(KEY_THEME)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| "dark".to_string());
+        let sync_interval_secs = store
+            .get_setting(KEY_SYNC_INTERVAL_SECS)
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(180);
+        let remote_images_policy = store
+            .get_setting(KEY_REMOTE_IMAGES_POLICY)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| "block".to_string());
+        let close_to_tray = store
+            .get_setting(KEY_CLOSE_TO_TRAY)
+            .map_err(|e| e.to_string())?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+        let notifications_enabled = store
+            .get_setting(KEY_NOTIFICATIONS_ENABLED)
+            .map_err(|e| e.to_string())?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+        let gmail_client_id = store
+            .get_setting(KEY_GMAIL_CLIENT_ID)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let outlook_client_id = store
+            .get_setting(KEY_OUTLOOK_CLIENT_ID)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        (
+            theme,
+            sync_interval_secs,
+            remote_images_policy,
+            close_to_tray,
+            notifications_enabled,
+            gmail_client_id,
+            outlook_client_id,
+        )
+    };
+
+    let gmail_client_secret = state.load_oauth_client_secret(VAULT_KEY_GMAIL_SECRET)?;
+    let outlook_client_secret = state.load_oauth_client_secret(VAULT_KEY_OUTLOOK_SECRET)?;
 
     Ok(AppSettings {
         theme,
         sync_interval_secs,
         remote_images_policy,
+        close_to_tray,
+        notifications_enabled,
         gmail_client_id,
+        gmail_client_secret,
         outlook_client_id,
+        outlook_client_secret,
     })
 }
 
@@ -61,27 +103,47 @@ pub fn save_app_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<(), String> {
-    let store = state.store.lock().map_err(|e| e.to_string())?;
-    store
-        .set_setting(KEY_THEME, &settings.theme)
-        .map_err(|e| e.to_string())?;
-    store
-        .set_setting(KEY_SYNC_INTERVAL_SECS, &settings.sync_interval_secs.to_string())
-        .map_err(|e| e.to_string())?;
-    let policy = if settings.remote_images_policy == "allow" {
-        "allow"
-    } else {
-        "block"
-    };
-    store
-        .set_setting(KEY_REMOTE_IMAGES_POLICY, policy)
-        .map_err(|e| e.to_string())?;
-    store
-        .set_setting(KEY_GMAIL_CLIENT_ID, settings.gmail_client_id.trim())
-        .map_err(|e| e.to_string())?;
-    store
-        .set_setting(KEY_OUTLOOK_CLIENT_ID, settings.outlook_client_id.trim())
-        .map_err(|e| e.to_string())?;
+    {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_THEME, &settings.theme)
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_SYNC_INTERVAL_SECS, &settings.sync_interval_secs.to_string())
+            .map_err(|e| e.to_string())?;
+        let policy = if settings.remote_images_policy == "allow" {
+            "allow"
+        } else {
+            "block"
+        };
+        store
+            .set_setting(KEY_REMOTE_IMAGES_POLICY, policy)
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(
+                KEY_CLOSE_TO_TRAY,
+                if settings.close_to_tray { "true" } else { "false" },
+            )
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(
+                KEY_NOTIFICATIONS_ENABLED,
+                if settings.notifications_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_GMAIL_CLIENT_ID, settings.gmail_client_id.trim())
+            .map_err(|e| e.to_string())?;
+        store
+            .set_setting(KEY_OUTLOOK_CLIENT_ID, settings.outlook_client_id.trim())
+            .map_err(|e| e.to_string())?;
+    }
+    state.save_oauth_client_secret(VAULT_KEY_GMAIL_SECRET, &settings.gmail_client_secret)?;
+    state.save_oauth_client_secret(VAULT_KEY_OUTLOOK_SECRET, &settings.outlook_client_secret)?;
     Ok(())
 }
 

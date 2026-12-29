@@ -100,9 +100,24 @@ export async function updateAccountSignature(
   await invoke("update_account_signature", { accountId, signature });
 }
 
+export async function updateAccountPassword(
+  accountId: string,
+  password: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Updating password requires the KBox desktop app.");
+  }
+  await invoke("update_account_password", { accountId, password });
+}
+
 export async function syncAccount(accountId: string): Promise<SyncReport> {
   if (!isTauriRuntime()) {
     return { folders_synced: 0, messages_added: 0 };
   }
   return invoke<SyncReport>("sync_account", { accountId });
+}
+
+export async function syncFolder(accountId: string, folderId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("sync_folder", { accountId, folderId });
 }
