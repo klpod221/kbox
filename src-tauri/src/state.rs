@@ -38,11 +38,15 @@ impl AppState {
     pub fn new(store: MailStore, data_dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
         let key_path = data_dir.join(".vault.key");
-        let (vault_key, vault_backend) =
-            load_or_create_master_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, &key_path)
-                .map_err(|e| e.to_string())?;
-        let db_path = data_dir.join("kbox.db");
         let vault_path = data_dir.join("credentials.vault.json");
+        let (vault_key, vault_backend) = load_or_create_master_password(
+            KEYCHAIN_SERVICE,
+            KEYCHAIN_ACCOUNT,
+            &key_path,
+            &vault_path,
+        )
+        .map_err(|e| e.to_string())?;
+        let db_path = data_dir.join("kbox.db");
         Ok(Self {
             store: Mutex::new(store),
             db_path,

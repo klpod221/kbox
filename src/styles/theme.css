@@ -4,12 +4,14 @@
 /* KBox Amber brand accent override (Flat UI — no gradients) */
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --k-accent: #f59e0b;
   --k-accent-hover: #fbbf24;
   --k-accent-contrast: #0d0d0d;
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --k-accent: #d97706;
   --k-accent-hover: #b45309;
   --k-accent-contrast: #ffffff;

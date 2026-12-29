@@ -18,6 +18,22 @@ import KCard from "../ui/KCard.vue";
 import KConfirmButton from "../ui/KConfirmButton.vue";
 import KInput from "../ui/KInput.vue";
 import KSectionHeader from "../ui/KSectionHeader.vue";
+import KSelect from "../ui/KSelect.vue";
+
+const oauthProviderOptions = [
+  { label: "Gmail", value: "gmail" },
+  { label: "Outlook / Microsoft 365", value: "outlook" },
+];
+
+const accountProviderOptions = [
+  { label: "Gmail", value: "gmail" },
+  { label: "Outlook", value: "outlook" },
+  { label: "iCloud", value: "icloud" },
+  { label: "Fastmail", value: "fastmail" },
+  { label: "Zoho", value: "zoho" },
+  { label: "Proton Bridge", value: "proton_bridge" },
+  { label: "Custom", value: "custom" },
+];
 
 const credentialsStore = useCredentialsStore();
 const accountsStore = useAccountsStore();
@@ -52,9 +68,17 @@ function maskClientId(cid: string): string {
 }
 
 function backendLabel(): string {
-  return credentialsStore.vaultStatus?.backend === "os_keychain"
+  if (credentialsStore.loadError) return "Error";
+  if (!credentialsStore.vaultStatus) return "Loading...";
+  return credentialsStore.vaultStatus.backend === "os_keychain"
     ? "OS Keychain"
     : "Local Keyfile";
+}
+
+function backendBadgeVariant(): "default" | "accent" | "success" | "danger" {
+  if (credentialsStore.loadError) return "danger";
+  if (!credentialsStore.vaultStatus) return "default";
+  return "success";
 }
 
 function openNewOAuth() {
@@ -169,19 +193,32 @@ async function onDeletePw(id: string) {
 
     <KCard class="flex items-center justify-between gap-4">
       <div class="flex items-center gap-2.5 min-w-0">
-        <ShieldCheck class="w-4 h-4 text-[var(--k-success)] shrink-0" />
+        <ShieldCheck
+          class="w-4 h-4 shrink-0"
+          :class="
+            credentialsStore.loadError
+              ? 'text-[var(--k-danger-solid)]'
+              : 'text-[var(--k-success)]'
+          "
+        />
         <div class="min-w-0">
           <div class="text-[13px] font-medium text-[var(--k-text-primary)]">
             Vault Status
           </div>
-          <div class="text-[12px] text-[var(--k-text-muted)]">
+          <div
+            v-if="credentialsStore.loadError"
+            class="text-[12px] text-[var(--k-danger-solid)] break-words"
+          >
+            {{ credentialsStore.loadError }}
+          </div>
+          <div v-else class="text-[12px] text-[var(--k-text-muted)]">
             {{ credentialsStore.vaultStatus?.oauth_app_count ?? 0 }} OAuth apps ·
             {{ credentialsStore.vaultStatus?.saved_password_count ?? 0 }} app passwords ·
             {{ credentialsStore.vaultStatus?.account_secret_count ?? 0 }} encrypted entries
           </div>
         </div>
       </div>
-      <KBadge variant="success">{{ backendLabel() }}</KBadge>
+      <KBadge :variant="backendBadgeVariant()">{{ backendLabel() }}</KBadge>
     </KCard>
 
     <!-- OAuth2 Apps Section -->
@@ -204,13 +241,11 @@ async function onDeletePw(id: string) {
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-[11px] text-[var(--k-text-muted)]">Provider</label>
-            <select
-              v-model="oauthProvider"
-              class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[12px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
-            >
-              <option value="gmail">Gmail</option>
-              <option value="outlook">Outlook / Microsoft 365</option>
-            </select>
+            <KSelect
+              :model-value="oauthProvider"
+              :options="oauthProviderOptions"
+              @update:model-value="oauthProvider = $event as OAuthProvider"
+            />
           </div>
         </div>
 
@@ -316,18 +351,11 @@ async function onDeletePw(id: string) {
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-[11px] text-[var(--k-text-muted)]">Provider</label>
-            <select
-              v-model="pwProvider"
-              class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[12px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
-            >
-              <option value="gmail">Gmail</option>
-              <option value="outlook">Outlook</option>
-              <option value="icloud">iCloud</option>
-              <option value="fastmail">Fastmail</option>
-              <option value="zoho">Zoho</option>
-              <option value="proton_bridge">Proton Bridge</option>
-              <option value="custom">Custom</option>
-            </select>
+            <KSelect
+              :model-value="pwProvider"
+              :options="accountProviderOptions"
+              @update:model-value="pwProvider = $event as AccountProvider"
+            />
           </div>
         </div>
 

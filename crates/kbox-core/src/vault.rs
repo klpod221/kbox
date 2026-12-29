@@ -20,43 +20,112 @@ pub enum VaultBackend {
 
 /// Loads or initializes the vault master key from the OS keychain, falling back
 /// to a mode-`0600` local keyfile when no keyring service is available.
+/// When an existing vault file is present, verifies which candidate key unlocks
+/// it and self-heals/migrates the working key into the OS keychain when possible.
 pub fn load_or_create_master_password(
     service: &str,
     account: &str,
     fallback_key_path: &Path,
+    vault_path: &Path,
 ) -> Result<(String, VaultBackend)> {
-    match klpod221_vault::keychain::load_secret(service, account) {
-        Ok(Some(existing)) if !existing.trim().is_empty() => {
-            return Ok((existing.trim().to_string(), VaultBackend::OsKeychain));
-        }
-        Ok(None) => {
-            let generated = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-            if klpod221_vault::keychain::store_secret(service, account, &generated).is_ok() {
-                return Ok((generated, VaultBackend::OsKeychain));
+    resolve_master_password_with(
+        fallback_key_path,
+        vault_path,
+        || match klpod221_vault::keychain::load_secret(service, account) {
+            Ok(Some(existing)) => {
+                let trimmed = existing.trim().to_string();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
             }
-        }
-        Ok(Some(_)) | Err(_) => {}
-    }
+            Ok(None) | Err(_) => None,
+        },
+        |key| {
+            if klpod221_vault::keychain::store_secret(service, account, key).is_err() {
+                return false;
+            }
+            matches!(
+                klpod221_vault::keychain::load_secret(service, account),
+                Ok(Some(read_back)) if read_back.trim() == key
+            )
+        },
+    )
+}
 
-    if fallback_key_path.exists() {
-        let key = fs::read_to_string(fallback_key_path)?;
-        let trimmed = key.trim().to_string();
-        if !trimmed.is_empty() {
-            return Ok((trimmed, VaultBackend::LocalKeyfile));
-        }
-    }
-
+fn write_fallback_keyfile(fallback_key_path: &Path, key: &str) -> Result<()> {
     if let Some(parent) = fallback_key_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    fs::write(fallback_key_path, &key)?;
+    fs::write(fallback_key_path, key)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(fallback_key_path, fs::Permissions::from_mode(0o600));
     }
-    Ok((key, VaultBackend::LocalKeyfile))
+    Ok(())
+}
+
+fn resolve_master_password_with<FLoad, FStore>(
+    fallback_key_path: &Path,
+    vault_path: &Path,
+    load_keychain: FLoad,
+    store_keychain: FStore,
+) -> Result<(String, VaultBackend)>
+where
+    FLoad: Fn() -> Option<String>,
+    FStore: Fn(&str) -> bool,
+{
+    let keychain_key = load_keychain();
+    let file_key = fs::read_to_string(fallback_key_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if vault_path.exists() {
+        if let Some(ref k) = keychain_key
+            && CredentialVault::open_or_create(vault_path, k).is_ok()
+        {
+            return Ok((k.clone(), VaultBackend::OsKeychain));
+        }
+
+        if let Some(ref f) = file_key
+            && CredentialVault::open_or_create(vault_path, f).is_ok()
+        {
+            let backend = if store_keychain(f) {
+                VaultBackend::OsKeychain
+            } else {
+                VaultBackend::LocalKeyfile
+            };
+            return Ok((f.clone(), backend));
+        }
+
+        let probe_key = keychain_key.or(file_key).unwrap_or_default();
+        let _ = CredentialVault::open_or_create(vault_path, probe_key)?;
+        unreachable!("existing vault opened with a key that previously failed")
+    }
+
+    if let Some(k) = keychain_key {
+        return Ok((k, VaultBackend::OsKeychain));
+    }
+
+    if let Some(f) = file_key {
+        let backend = if store_keychain(&f) {
+            VaultBackend::OsKeychain
+        } else {
+            VaultBackend::LocalKeyfile
+        };
+        return Ok((f, backend));
+    }
+
+    let generated = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    if store_keychain(&generated) {
+        return Ok((generated, VaultBackend::OsKeychain));
+    }
+
+    write_fallback_keyfile(fallback_key_path, &generated)?;
+    Ok((generated, VaultBackend::LocalKeyfile))
 }
 
 /// Encrypted credential store backed by `klpod221-vault` (AES-256-GCM + Argon2id).
@@ -177,5 +246,111 @@ mod tests {
         assert_eq!(after_delete.get_raw("oauth_app:app-1"), None);
         assert_eq!(after_delete.secret_count(), 1);
         assert!(after_delete.load_secret("acc-2").unwrap().is_some());
+    }
+
+    #[test]
+    fn resolve_master_password_self_heals_mismatched_keychain() {
+        let dir = tempdir().unwrap();
+        let key_path = dir.path().join(".vault.key");
+        let vault_path = dir.path().join("credentials.vault.json");
+
+        // Vault was originally encrypted with the local keyfile.
+        fs::write(&key_path, "legacy-file-key").unwrap();
+        let mut vault = CredentialVault::open_or_create(&vault_path, "legacy-file-key").unwrap();
+        vault.set_raw("k", "v").unwrap();
+
+        let keychain = std::cell::RefCell::new(Some("wrong-keychain-key".to_string()));
+        let (key, backend) = resolve_master_password_with(
+            &key_path,
+            &vault_path,
+            || keychain.borrow().clone(),
+            |new_key| {
+                *keychain.borrow_mut() = Some(new_key.to_string());
+                true
+            },
+        )
+        .unwrap();
+
+        assert_eq!(key, "legacy-file-key");
+        assert_eq!(backend, VaultBackend::OsKeychain);
+        assert_eq!(keychain.borrow().as_deref(), Some("legacy-file-key"));
+    }
+
+    #[test]
+    fn resolve_master_password_migrates_keyfile_to_empty_keychain() {
+        let dir = tempdir().unwrap();
+        let key_path = dir.path().join(".vault.key");
+        let vault_path = dir.path().join("credentials.vault.json");
+
+        fs::write(&key_path, "migrated-key").unwrap();
+        let mut vault = CredentialVault::open_or_create(&vault_path, "migrated-key").unwrap();
+        vault.set_raw("k", "v").unwrap();
+
+        let keychain = std::cell::RefCell::new(None::<String>);
+        let (key, backend) = resolve_master_password_with(
+            &key_path,
+            &vault_path,
+            || keychain.borrow().clone(),
+            |new_key| {
+                *keychain.borrow_mut() = Some(new_key.to_string());
+                true
+            },
+        )
+        .unwrap();
+
+        assert_eq!(key, "migrated-key");
+        assert_eq!(backend, VaultBackend::OsKeychain);
+        assert_eq!(keychain.borrow().as_deref(), Some("migrated-key"));
+    }
+
+    #[test]
+    fn resolve_master_password_prefers_matching_keychain() {
+        let dir = tempdir().unwrap();
+        let key_path = dir.path().join(".vault.key");
+        let vault_path = dir.path().join("credentials.vault.json");
+
+        let mut vault = CredentialVault::open_or_create(&vault_path, "kc-key").unwrap();
+        vault.set_raw("k", "v").unwrap();
+
+        let (key, backend) = resolve_master_password_with(
+            &key_path,
+            &vault_path,
+            || Some("kc-key".to_string()),
+            |_| panic!("should not overwrite working keychain key"),
+        )
+        .unwrap();
+
+        assert_eq!(key, "kc-key");
+        assert_eq!(backend, VaultBackend::OsKeychain);
+    }
+
+    #[test]
+    fn resolve_master_password_fresh_install_keychain_and_fallback() {
+        let dir = tempdir().unwrap();
+        let key_path = dir.path().join(".vault.key");
+        let vault_path = dir.path().join("credentials.vault.json");
+
+        // Fresh install with working keychain.
+        let stored = std::cell::RefCell::new(None::<String>);
+        let (kc_key, kc_backend) = resolve_master_password_with(
+            &key_path,
+            &vault_path,
+            || None,
+            |k| {
+                *stored.borrow_mut() = Some(k.to_string());
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(kc_backend, VaultBackend::OsKeychain);
+        assert_eq!(stored.borrow().as_deref(), Some(kc_key.as_str()));
+        assert!(!key_path.exists());
+
+        // Fresh install when keychain fails falls back to local keyfile.
+        let (fb_key, fb_backend) =
+            resolve_master_password_with(&key_path, &vault_path, || None, |_| false).unwrap();
+        assert_eq!(fb_backend, VaultBackend::LocalKeyfile);
+        assert!(key_path.exists());
+        assert_eq!(fs::read_to_string(&key_path).unwrap().trim(), fb_key);
     }
 }

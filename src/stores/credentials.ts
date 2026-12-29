@@ -24,16 +24,22 @@ export const useCredentialsStore = defineStore("credentials", () => {
   const vaultStatus = ref<VaultStatus | null>(null);
   const oauthApps = ref<OAuthAppMeta[]>([]);
   const savedPasswords = ref<SavedPasswordMeta[]>([]);
+  const loadError = ref<string>("");
 
   async function loadAll() {
-    const [status, apps, passwords] = await Promise.all([
-      getVaultStatus(),
-      listOAuthApps(),
-      listSavedPasswords(),
-    ]);
-    vaultStatus.value = status;
-    oauthApps.value = apps;
-    savedPasswords.value = passwords;
+    loadError.value = "";
+    try {
+      const [status, apps, passwords] = await Promise.all([
+        getVaultStatus(),
+        listOAuthApps(),
+        listSavedPasswords(),
+      ]);
+      vaultStatus.value = status;
+      oauthApps.value = apps;
+      savedPasswords.value = passwords;
+    } catch (err) {
+      loadError.value = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function saveOAuthApp(input: SaveOAuthAppInput): Promise<OAuthAppMeta> {
@@ -62,6 +68,7 @@ export const useCredentialsStore = defineStore("credentials", () => {
     vaultStatus,
     oauthApps,
     savedPasswords,
+    loadError,
     loadAll,
     saveOAuthApp,
     removeOAuthApp,

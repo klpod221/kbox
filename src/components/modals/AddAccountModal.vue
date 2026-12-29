@@ -13,6 +13,7 @@ import { useUiStore } from "../../stores/ui";
 import KButton from "../ui/KButton.vue";
 import KInput from "../ui/KInput.vue";
 import KModal from "../ui/KModal.vue";
+import KSelect from "../ui/KSelect.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -68,6 +69,14 @@ const matchingOAuthApps = computed(() => {
   return credentialsStore.oauthApps.filter((a) => a.provider === p);
 });
 
+const oauthAppSelectOptions = computed(() => [
+  ...matchingOAuthApps.value.map((app) => ({
+    label: app.name,
+    value: app.id,
+  })),
+  { label: "+ New OAuth2 App", value: "__new__" },
+]);
+
 const matchingPasswords = computed(() => {
   const p = selectedProvider.value?.provider;
   if (!p) return credentialsStore.savedPasswords;
@@ -75,6 +84,14 @@ const matchingPasswords = computed(() => {
     (item) => item.provider === p || item.provider === "custom",
   );
 });
+
+const passwordSelectOptions = computed(() => [
+  ...matchingPasswords.value.map((pw) => ({
+    label: pw.username_hint ? `${pw.name} (${pw.username_hint})` : pw.name,
+    value: pw.id,
+  })),
+  { label: "+ Enter new password", value: "__new__" },
+]);
 
 watch(
   () => props.open,
@@ -307,15 +324,7 @@ async function onSubmitOAuth() {
       <template v-if="authMode === 'oauth2' && selectedProvider?.supports_oauth2">
         <div v-if="matchingOAuthApps.length > 0" class="flex flex-col gap-1">
           <label class="text-[12px] text-[var(--k-text-muted)]">OAuth2 App</label>
-          <select
-            v-model="selectedOAuthAppId"
-            class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[13px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
-          >
-            <option v-for="app in matchingOAuthApps" :key="app.id" :value="app.id">
-              {{ app.name }}
-            </option>
-            <option value="__new__">+ New OAuth2 App</option>
-          </select>
+          <KSelect v-model="selectedOAuthAppId" :options="oauthAppSelectOptions" />
         </div>
 
         <template v-if="selectedOAuthAppId === '__new__'">
@@ -359,15 +368,7 @@ async function onSubmitOAuth() {
       <template v-else>
         <div v-if="matchingPasswords.length > 0" class="flex flex-col gap-1">
           <label class="text-[12px] text-[var(--k-text-muted)]">App Password</label>
-          <select
-            v-model="selectedPasswordId"
-            class="h-[var(--k-control-md)] px-2.5 rounded-[var(--k-radius-md)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[13px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
-          >
-            <option v-for="pw in matchingPasswords" :key="pw.id" :value="pw.id">
-              {{ pw.name }} {{ pw.username_hint ? `(${pw.username_hint})` : "" }}
-            </option>
-            <option value="__new__">+ Enter new password</option>
-          </select>
+          <KSelect v-model="selectedPasswordId" :options="passwordSelectOptions" />
         </div>
 
         <template v-if="selectedPasswordId === '__new__'">

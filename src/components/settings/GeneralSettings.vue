@@ -2,23 +2,32 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
+import { computed } from "vue";
 import { SlidersHorizontal } from "lucide-vue-next";
 import { useUiStore } from "../../stores/ui";
 import KButton from "../ui/KButton.vue";
 import KCard from "../ui/KCard.vue";
 import KSectionHeader from "../ui/KSectionHeader.vue";
+import KSelect from "../ui/KSelect.vue";
 import KSettingRow from "../ui/KSettingRow.vue";
 import KSwitch from "../ui/KSwitch.vue";
 
 const uiStore = useUiStore();
 
 const intervalOptions = [
-  { label: "Manual", value: 0 },
-  { label: "1 minute", value: 60 },
-  { label: "3 minutes", value: 180 },
-  { label: "5 minutes", value: 300 },
-  { label: "15 minutes", value: 900 },
+  { label: "Manual", value: "0" },
+  { label: "1 minute", value: "60" },
+  { label: "3 minutes", value: "180" },
+  { label: "5 minutes", value: "300" },
+  { label: "15 minutes", value: "900" },
 ];
+
+const syncIntervalStr = computed({
+  get: () => String(uiStore.syncIntervalSecs),
+  set: (val: string) => {
+    uiStore.syncIntervalSecs = Number(val);
+  },
+});
 </script>
 
 <template>
@@ -37,14 +46,13 @@ const intervalOptions = [
         label="Auto-sync interval"
         description="How often KBox checks the active account for new mail."
       >
-        <select
-          v-model.number="uiStore.syncIntervalSecs"
-          class="h-[var(--k-control-sm)] px-2.5 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-input)] border border-[var(--k-border-input)] text-[12px] text-[var(--k-text-primary)] outline-none focus:border-[var(--k-accent)]"
-        >
-          <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
-          </option>
-        </select>
+        <div class="w-[140px]">
+          <KSelect
+            v-model="syncIntervalStr"
+            size="sm"
+            :options="intervalOptions"
+          />
+        </div>
       </KSettingRow>
 
       <div class="h-px bg-[var(--k-border-subtle)]" />
