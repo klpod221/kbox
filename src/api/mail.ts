@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   isTauriRuntime,
+  type DownloadAttachmentResult,
   type MessageDetail,
   type MessageSummary,
   type SanitizedHtml,
@@ -69,11 +70,16 @@ export async function moveMessages(
 export async function downloadAttachment(
   messageId: string,
   attachmentId: string,
-): Promise<string> {
+  allowDangerous = false,
+): Promise<DownloadAttachmentResult> {
   if (!isTauriRuntime()) {
     throw new Error("Downloading attachments requires the KBox desktop app.");
   }
-  return invoke<string>("download_attachment", { messageId, attachmentId });
+  return invoke<DownloadAttachmentResult>("download_attachment", {
+    messageId,
+    attachmentId,
+    allowDangerous,
+  });
 }
 
 export async function markFolderAllRead(folderId: string): Promise<number> {

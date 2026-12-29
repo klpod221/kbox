@@ -23,6 +23,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -64,6 +65,19 @@ pub fn run() {
 
             monitor::spawn_mail_monitor(app.handle().clone());
             monitor::spawn_scheduler(app.handle().clone());
+
+            let arg_minimized = std::env::args().any(|a| a == "--minimized");
+            let setting_minimized = app
+                .state::<AppState>()
+                .store
+                .lock()
+                .ok()
+                .and_then(|s| s.get_setting("start_minimized").ok().flatten())
+                .map(|v| v == "true")
+                .unwrap_or(false);
+            if !arg_minimized && !setting_minimized {
+                show_main_window(app.handle());
+            }
 
             Ok(())
         })

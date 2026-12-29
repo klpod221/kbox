@@ -142,12 +142,9 @@ onUnmounted(() => {
     />
 
     <KToast
-      :open="uiStore.toast.open"
-      :message="uiStore.toast.message"
-      :variant="uiStore.toast.variant"
-      :action-label="uiStore.toast.actionLabel"
-      @action="uiStore.toast.onAction?.(); uiStore.dismissToast()"
-      @close="uiStore.dismissToast()"
+      :toasts="uiStore.toasts"
+      @dismiss="uiStore.dismissToast"
+      @action="uiStore.triggerToastAction"
     />
   </TooltipProvider>
 </template>

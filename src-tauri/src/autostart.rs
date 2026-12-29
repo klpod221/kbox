@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// Configures OS launch-at-startup without external plugins.
-pub fn set_autostart(enabled: bool) -> Result<(), String> {
+pub fn set_autostart(enabled: bool, start_minimized: bool) -> Result<(), String> {
+    let flag = if start_minimized { " --minimized" } else { "" };
+
     #[cfg(target_os = "linux")]
     {
         let home = std::env::var_os("HOME").ok_or_else(|| "HOME is not set".to_string())?;
@@ -12,7 +14,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let desktop = format!(
-                "[Desktop Entry]\nType=Application\nName=KBox\nExec=\"{}\"\nX-GNOME-Autostart-enabled=true\n",
+                "[Desktop Entry]\nType=Application\nName=KBox\nExec=\"{}\"{flag}\nX-GNOME-Autostart-enabled=true\n",
                 exe.display()
             );
             std::fs::write(&path, desktop).map_err(|e| e.to_string())?;
@@ -30,8 +32,13 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
         if enabled {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let extra = if start_minimized {
+                "<string>--minimized</string>"
+            } else {
+                ""
+            };
             let plist = format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.klpod221.kbox</string><key>ProgramArguments</key><array><string>{}</string></array><key>RunAtLoad</key><true/></dict></plist>\n",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.klpod221.kbox</string><key>ProgramArguments</key><array><string>{}</string>{extra}</array><key>RunAtLoad</key><true/></dict></plist>\n",
                 exe.display()
             );
             std::fs::write(&path, plist).map_err(|e| e.to_string())?;
@@ -55,7 +62,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
                     "/t",
                     "REG_SZ",
                     "/d",
-                    &format!("\"{}\"", exe.display()),
+                    &format!("\"{}\"{flag}", exe.display()),
                     "/f",
                 ])
                 .status()
@@ -79,7 +86,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = enabled;
+        let _ = (enabled, flag);
         Ok(())
     }
 }

@@ -16,6 +16,7 @@ export async function getAppSettings(): Promise<AppSettings> {
       notifications_enabled: true,
       conversation_view: true,
       launch_at_startup: false,
+      start_minimized: false,
       gmail_client_id: "",
       gmail_client_secret: "",
       outlook_client_id: "",

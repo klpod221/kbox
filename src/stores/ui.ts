@@ -5,6 +5,7 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import type { Draft, MessageDetail } from "../api/client";
 import { getAppSettings, saveAppSettings } from "../api/settings";
+import type { KToastItem, KToastKind } from "../components/ui/KToast.vue";
 
 export type ActiveModal = "add_account" | "compose" | "settings" | null;
 export type SettingsTab =
@@ -22,12 +23,8 @@ export interface ComposeContext {
   draft?: Draft;
 }
 
-export interface ToastState {
-  open: boolean;
-  message: string;
-  variant: "default" | "success" | "danger";
-  actionLabel: string;
-  onAction: (() => void) | null;
+interface ToastEntry extends KToastItem {
+  onAction?: (() => void) | null;
 }
 
 export const useUiStore = defineStore("ui", () => {
@@ -40,6 +37,7 @@ export const useUiStore = defineStore("ui", () => {
   const notificationsEnabled = ref(true);
   const conversationView = ref(true);
   const launchAtStartup = ref(false);
+  const startMinimized = ref(false);
   const gmailClientId = ref("");
   const gmailClientSecret = ref("");
   const outlookClientId = ref("");
@@ -61,43 +59,58 @@ export const useUiStore = defineStore("ui", () => {
   const syncStatus = ref("Idle");
   const syncError = ref("");
 
-  const toast = ref<ToastState>({
-    open: false,
-    message: "",
-    variant: "default",
-    actionLabel: "",
-    onAction: null,
-  });
-  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  const toasts = ref<ToastEntry[]>([]);
+  let nextToastId = 1;
+  const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  function resolveToastKind(opts?: {
+    kind?: KToastKind;
+    variant?: "default" | "success" | "danger";
+  }): KToastKind {
+    if (opts?.kind) return opts.kind;
+    if (opts?.variant === "success") return "success";
+    if (opts?.variant === "danger") return "error";
+    return "info";
+  }
 
   function showToast(
-    message: string,
+    text: string,
     opts?: {
+      kind?: KToastKind;
       variant?: "default" | "success" | "danger";
       actionLabel?: string;
       onAction?: () => void;
       durationMs?: number;
     },
   ) {
-    if (toastTimer) clearTimeout(toastTimer);
-    toast.value = {
-      open: true,
-      message,
-      variant: opts?.variant ?? "default",
-      actionLabel: opts?.actionLabel ?? "",
+    const id = nextToastId++;
+    const entry: ToastEntry = {
+      id,
+      kind: resolveToastKind(opts),
+      text,
+      actionLabel: opts?.actionLabel,
       onAction: opts?.onAction ?? null,
     };
-    toastTimer = setTimeout(() => {
-      dismissToast();
+    toasts.value = [...toasts.value.slice(-3), entry];
+    const timer = setTimeout(() => {
+      dismissToast(id);
     }, opts?.durationMs ?? 3500);
+    toastTimers.set(id, timer);
   }
 
-  function dismissToast() {
-    if (toastTimer) {
-      clearTimeout(toastTimer);
-      toastTimer = null;
+  function dismissToast(id: number) {
+    const timer = toastTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimers.delete(id);
     }
-    toast.value.open = false;
+    toasts.value = toasts.value.filter((t) => t.id !== id);
+  }
+
+  function triggerToastAction(id: number) {
+    const target = toasts.value.find((t) => t.id === id);
+    target?.onAction?.();
+    dismissToast(id);
   }
 
   function applyAccent(hex: string) {
@@ -139,6 +152,7 @@ export const useUiStore = defineStore("ui", () => {
     notificationsEnabled.value = settings.notifications_enabled;
     conversationView.value = settings.conversation_view ?? true;
     launchAtStartup.value = settings.launch_at_startup ?? false;
+    startMinimized.value = settings.start_minimized ?? false;
     gmailClientId.value = settings.gmail_client_id;
     gmailClientSecret.value = settings.gmail_client_secret;
     outlookClientId.value = settings.outlook_client_id;
@@ -156,6 +170,7 @@ export const useUiStore = defineStore("ui", () => {
       notifications_enabled: notificationsEnabled.value,
       conversation_view: conversationView.value,
       launch_at_startup: launchAtStartup.value,
+      start_minimized: startMinimized.value,
       gmail_client_id: gmailClientId.value,
       gmail_client_secret: gmailClientSecret.value,
       outlook_client_id: outlookClientId.value,
@@ -178,6 +193,7 @@ export const useUiStore = defineStore("ui", () => {
     notificationsEnabled,
     conversationView,
     launchAtStartup,
+    startMinimized,
     gmailClientId,
     gmailClientSecret,
     outlookClientId,
@@ -195,9 +211,10 @@ export const useUiStore = defineStore("ui", () => {
     syncing,
     syncStatus,
     syncError,
-    toast,
+    toasts,
     showToast,
     dismissToast,
+    triggerToastAction,
     applyAccent,
     applyTheme,
     openCompose,

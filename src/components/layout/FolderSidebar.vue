@@ -122,7 +122,7 @@ function iconForRole(role: FolderRole) {
           <PenLine class="w-4 h-4 shrink-0 text-[var(--k-accent)] group-hover:text-[var(--k-accent-contrast)] transition-colors" />
           <span>New Mail</span>
         </span>
-        <KKbd keys="C" class="text-[10px] opacity-80 group-hover:border-current group-hover:text-current" />
+        <KKbd keys="C" class="text-[10px] group-hover:bg-transparent group-hover:border-current/40 group-hover:text-[var(--k-accent-contrast)]" />
       </button>
     </div>
 

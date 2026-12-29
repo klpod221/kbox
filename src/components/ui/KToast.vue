@@ -2,70 +2,114 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { CheckCircle2, AlertCircle, X } from "lucide-vue-next";
+import { Check, Info, TriangleAlert, X } from "lucide-vue-next";
 
-export interface KToastProps {
-  open: boolean;
-  message: string;
-  variant?: "default" | "success" | "danger";
+export type KToastKind = "success" | "error" | "warning" | "info";
+
+export interface KToastItem {
+  id: number;
+  kind: KToastKind;
+  text: string;
   actionLabel?: string;
 }
 
-const props = withDefaults(defineProps<KToastProps>(), {
-  variant: "default",
-  actionLabel: "",
-});
+defineProps<{
+  toasts: KToastItem[];
+}>();
 
 const emit = defineEmits<{
-  (e: "action"): void;
-  (e: "close"): void;
+  (e: "dismiss", id: number): void;
+  (e: "action", id: number): void;
 }>();
+
+function borderClass(kind: KToastKind): string {
+  switch (kind) {
+    case "success":
+      return "border-[#10b98166]";
+    case "error":
+      return "border-[var(--k-danger-solid)]/40";
+    case "warning":
+      return "border-[#f59e0b66]";
+    case "info":
+      return "border-[var(--k-accent-border)]";
+  }
+}
+
+function iconBoxClass(kind: KToastKind): string {
+  switch (kind) {
+    case "success":
+      return "bg-[#10b98122] text-[#34d399]";
+    case "error":
+      return "bg-[var(--k-danger-solid)]/15 text-[var(--k-danger-solid)]";
+    case "warning":
+      return "bg-[#f59e0b22] text-[#fbbf24]";
+    case "info":
+      return "bg-[var(--k-accent-bg)] text-[var(--k-accent)]";
+  }
+}
+
+function iconFor(kind: KToastKind) {
+  switch (kind) {
+    case "success":
+      return Check;
+    case "error":
+      return X;
+    case "warning":
+      return TriangleAlert;
+    case "info":
+      return Info;
+  }
+}
 </script>
 
 <template>
-  <Transition
-    enter-active-class="transition duration-150 ease-out"
-    enter-from-class="opacity-0 translate-y-2"
-    enter-to-class="opacity-100 translate-y-0"
-    leave-active-class="transition duration-100 ease-in"
-    leave-from-class="opacity-100 translate-y-0"
-    leave-to-class="opacity-0 translate-y-2"
+  <div
+    class="fixed bottom-9 right-4 z-[90] flex flex-col gap-2 pointer-events-none"
+    aria-live="polite"
   >
-    <div
-      v-if="props.open"
-      class="fixed bottom-9 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 px-3.5 py-2 rounded-[var(--k-radius-md)] bg-[var(--k-bg-secondary)] border text-[12px] text-[var(--k-text-primary)] select-none max-w-[calc(100vw-32px)]"
-      :class="
-        props.variant === 'danger'
-          ? 'border-[var(--k-danger-solid)]'
-          : props.variant === 'success'
-            ? 'border-[var(--k-success)]'
-            : 'border-[var(--k-border-strong)]'
-      "
+    <TransitionGroup
+      enter-active-class="transition duration-150 ease-out"
+      enter-from-class="opacity-0 translate-x-3"
+      enter-to-class="opacity-100 translate-x-0"
+      leave-active-class="transition duration-100 ease-in"
+      leave-from-class="opacity-100 translate-x-0"
+      leave-to-class="opacity-0 translate-x-3"
     >
-      <CheckCircle2
-        v-if="props.variant === 'success'"
-        class="w-3.5 h-3.5 text-[var(--k-success)] shrink-0"
-      />
-      <AlertCircle
-        v-else-if="props.variant === 'danger'"
-        class="w-3.5 h-3.5 text-[var(--k-danger-solid)] shrink-0"
-      />
-      <span class="truncate">{{ props.message }}</span>
-      <button
-        v-if="props.actionLabel"
-        type="button"
-        class="text-[var(--k-accent)] font-medium hover:underline cursor-pointer shrink-0"
-        @click="emit('action')"
+      <div
+        v-for="toast in toasts"
+        :key="toast.id"
+        class="pointer-events-auto min-w-[280px] max-w-[460px] px-3.5 py-2.5 rounded-[var(--k-radius-lg)] bg-[var(--k-bg-tertiary)] border shadow-lg flex items-center gap-3 select-none"
+        :class="borderClass(toast.kind)"
       >
-        {{ props.actionLabel }}
-      </button>
-      <button
-        type="button"
-        class="text-[var(--k-text-dim)] hover:text-[var(--k-text-primary)] cursor-pointer shrink-0"
-        @click="emit('close')"
-      >
-        <X class="w-3.5 h-3.5" />
-      </button>
-    </div>
-  </Transition>
+        <div
+          class="p-1.5 rounded-[var(--k-radius-md)] shrink-0 flex items-center justify-center"
+          :class="iconBoxClass(toast.kind)"
+        >
+          <component :is="iconFor(toast.kind)" class="w-3.5 h-3.5" />
+        </div>
+
+        <span class="flex-1 min-w-0 text-[12px] text-[var(--k-text-secondary)] break-words">
+          {{ toast.text }}
+        </span>
+
+        <button
+          v-if="toast.actionLabel"
+          type="button"
+          class="text-[12px] font-medium text-[var(--k-accent)] hover:underline cursor-pointer shrink-0"
+          @click="emit('action', toast.id)"
+        >
+          {{ toast.actionLabel }}
+        </button>
+
+        <button
+          type="button"
+          class="p-1 rounded-[var(--k-radius-md)] hover:bg-[var(--k-surface-hover)] text-[var(--k-text-muted)] cursor-pointer shrink-0 transition-colors"
+          aria-label="Dismiss"
+          @click="emit('dismiss', toast.id)"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </TransitionGroup>
+  </div>
 </template>

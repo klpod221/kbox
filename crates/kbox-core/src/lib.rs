@@ -8,6 +8,7 @@ pub mod models;
 pub mod oauth;
 pub mod presets;
 pub mod sanitize;
+pub mod security;
 pub mod smtp;
 pub mod storage;
 pub mod vault;

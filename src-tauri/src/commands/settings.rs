@@ -17,6 +17,7 @@ const KEY_CLOSE_TO_TRAY: &str = "close_to_tray";
 const KEY_NOTIFICATIONS_ENABLED: &str = "notifications_enabled";
 const KEY_CONVERSATION_VIEW: &str = "conversation_view";
 const KEY_LAUNCH_AT_STARTUP: &str = "launch_at_startup";
+const KEY_START_MINIMIZED: &str = "start_minimized";
 const KEY_GMAIL_CLIENT_ID: &str = "gmail_client_id";
 const KEY_OUTLOOK_CLIENT_ID: &str = "outlook_client_id";
 
@@ -31,6 +32,7 @@ pub struct AppSettings {
     pub notifications_enabled: bool,
     pub conversation_view: bool,
     pub launch_at_startup: bool,
+    pub start_minimized: bool,
     pub gmail_client_id: String,
     pub gmail_client_secret: String,
     pub outlook_client_id: String,
@@ -49,6 +51,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         notifications_enabled,
         conversation_view,
         launch_at_startup,
+        start_minimized,
         gmail_client_id,
         outlook_client_id,
     ) = {
@@ -95,6 +98,11 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             .map_err(|e| e.to_string())?
             .map(|v| v == "true")
             .unwrap_or(false);
+        let start_minimized = store
+            .get_setting(KEY_START_MINIMIZED)
+            .map_err(|e| e.to_string())?
+            .map(|v| v == "true")
+            .unwrap_or(false);
         let gmail_client_id = store
             .get_setting(KEY_GMAIL_CLIENT_ID)
             .map_err(|e| e.to_string())?
@@ -113,6 +121,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
             notifications_enabled,
             conversation_view,
             launch_at_startup,
+            start_minimized,
             gmail_client_id,
             outlook_client_id,
         )
@@ -131,6 +140,7 @@ pub fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, Strin
         notifications_enabled,
         conversation_view,
         launch_at_startup,
+        start_minimized,
         gmail_client_id,
         gmail_client_secret,
         outlook_client_id,
@@ -202,6 +212,16 @@ pub fn save_app_settings(
             )
             .map_err(|e| e.to_string())?;
         store
+            .set_setting(
+                KEY_START_MINIMIZED,
+                if settings.start_minimized {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        store
             .set_setting(KEY_GMAIL_CLIENT_ID, settings.gmail_client_id.trim())
             .map_err(|e| e.to_string())?;
         store
@@ -210,7 +230,7 @@ pub fn save_app_settings(
     }
     state.save_oauth_client_secret(VAULT_KEY_GMAIL_SECRET, &settings.gmail_client_secret)?;
     state.save_oauth_client_secret(VAULT_KEY_OUTLOOK_SECRET, &settings.outlook_client_secret)?;
-    let _ = crate::autostart::set_autostart(settings.launch_at_startup);
+    let _ = crate::autostart::set_autostart(settings.launch_at_startup, settings.start_minimized);
     Ok(())
 }
 

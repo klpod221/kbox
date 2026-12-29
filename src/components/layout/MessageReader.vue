@@ -21,16 +21,18 @@ import {
   ReplyAll,
   Sun,
   Trash2,
+  TriangleAlert,
   User,
 } from "lucide-vue-next";
 import { snoozeMessage } from "../../api/automation";
 import { downloadAttachment, sanitizeHtml } from "../../api/mail";
-import type { AttachmentMeta, SanitizedHtml } from "../../api/client";
+import type { AttachmentMeta, AttachmentRisk, SanitizedHtml } from "../../api/client";
 import { useViewport } from "../../composables/useViewport";
 import { useMailStore } from "../../stores/mail";
 import { useUiStore } from "../../stores/ui";
 import InlineReplyBox from "./InlineReplyBox.vue";
 import KButton from "../ui/KButton.vue";
+import KModal from "../ui/KModal.vue";
 import KTooltip from "../ui/KTooltip.vue";
 
 const mailStore = useMailStore();
@@ -44,6 +46,20 @@ const darkReader = ref(false);
 const downloadingId = ref<string | null>(null);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const showSnoozeMenu = ref(false);
+const pendingRisk = ref<{ att: AttachmentMeta; risk: AttachmentRisk } | null>(null);
+
+const RISKY_EXT_RE = /\.(exe|msi|bat|cmd|com|scr|pif|vbs|vbe|js|jse|wsf|wsh|ps1|psm1|sh|bash|appimage|run|deb|rpm|dmg|pkg|apk|jar|hta|lnk|reg|dll|so|dylib|iso|img)$/i;
+const WARNING_EXT_RE = /\.(docm|xlsm|pptm|dotm|xltm|html|htm|svg)$/i;
+
+function attachmentRiskHint(filename: string): "danger" | "warning" | "safe" {
+  if (/[\u202E\u202D\u2066-\u2069]/.test(filename) || RISKY_EXT_RE.test(filename)) {
+    return "danger";
+  }
+  if (WARNING_EXT_RE.test(filename)) {
+    return "warning";
+  }
+  return "safe";
+}
 
 const earlierThreadMessages = computed(() => {
   const curId = mailStore.selectedMessage?.id;
@@ -59,21 +75,33 @@ async function onSnooze(hours: number, label: string) {
   uiStore.showToast(`Snoozed ${label}`, { variant: "success" });
 }
 
-async function onDownloadAttachment(att: AttachmentMeta) {
+async function onDownloadAttachment(att: AttachmentMeta, allowDangerous = false) {
   const msg = mailStore.selectedMessage;
   if (!msg || downloadingId.value) return;
   downloadingId.value = att.id;
   try {
-    const savedPath = await downloadAttachment(msg.id, att.id);
-    uiStore.showToast(`Saved ${att.filename}`, { variant: "success" });
-    void savedPath;
+    const res = await downloadAttachment(msg.id, att.id, allowDangerous);
+    if (res.status === "danger_blocked") {
+      pendingRisk.value = { att, risk: res.risk };
+      return;
+    }
+    if (res.status === "saved") {
+      uiStore.showToast(`Saved ${att.filename}`, { kind: "success" });
+    }
   } catch (err) {
     uiStore.showToast(err instanceof Error ? err.message : String(err), {
-      variant: "danger",
+      kind: "error",
     });
   } finally {
     downloadingId.value = null;
   }
+}
+
+async function onConfirmDangerousDownload() {
+  const target = pendingRisk.value;
+  pendingRisk.value = null;
+  if (!target) return;
+  await onDownloadAttachment(target.att, true);
 }
 
 function onPrint() {
@@ -272,12 +300,27 @@ function formatBytes(bytes: number): string {
             v-for="att in mailStore.selectedMessage.attachments"
             :key="att.id"
             type="button"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-tertiary)] border border-[var(--k-border-subtle)] hover:border-[var(--k-accent)] text-[12px] text-[var(--k-text-secondary)] hover:text-[var(--k-text-primary)] cursor-pointer transition-colors disabled:opacity-60"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--k-radius-sm)] bg-[var(--k-bg-tertiary)] border text-[12px] text-[var(--k-text-secondary)] hover:text-[var(--k-text-primary)] cursor-pointer transition-colors disabled:opacity-60"
+            :class="
+              attachmentRiskHint(att.filename) === 'danger'
+                ? 'border-[var(--k-danger-solid)]/60 hover:border-[var(--k-danger-solid)]'
+                : attachmentRiskHint(att.filename) === 'warning'
+                  ? 'border-[#f59e0b80] hover:border-[#f59e0b]'
+                  : 'border-[var(--k-border-subtle)] hover:border-[var(--k-accent)]'
+            "
             :disabled="downloadingId === att.id"
-            :title="`Download ${att.filename}`"
+            :title="`Save ${att.filename}`"
             @click="onDownloadAttachment(att)"
           >
             <Loader2 v-if="downloadingId === att.id" class="w-3.5 h-3.5 animate-spin text-[var(--k-accent)]" />
+            <TriangleAlert
+              v-else-if="attachmentRiskHint(att.filename) === 'danger'"
+              class="w-3.5 h-3.5 text-[var(--k-danger-solid)]"
+            />
+            <TriangleAlert
+              v-else-if="attachmentRiskHint(att.filename) === 'warning'"
+              class="w-3.5 h-3.5 text-[#f59e0b]"
+            />
             <Paperclip v-else class="w-3.5 h-3.5 text-[var(--k-text-dim)]" />
             <span>{{ att.filename }}</span>
             <span class="text-[11px] text-[var(--k-text-dim)]">
@@ -387,5 +430,45 @@ function formatBytes(bytes: number): string {
         Select a message to read
       </p>
     </div>
+
+    <KModal
+      :open="pendingRisk !== null"
+      :title="pendingRisk?.risk.level === 'danger' ? 'Security Warning: Dangerous File' : 'Caution: Potentially Unsafe File'"
+      max-width="460px"
+      @update:open="(v) => { if (!v) pendingRisk = null; }"
+    >
+      <div v-if="pendingRisk" class="flex flex-col gap-3 text-[13px]">
+        <div class="flex items-start gap-2.5">
+          <TriangleAlert
+            class="w-5 h-5 shrink-0 mt-0.5"
+            :class="pendingRisk.risk.level === 'danger' ? 'text-[var(--k-danger-solid)]' : 'text-[#f59e0b]'"
+          />
+          <div class="min-w-0">
+            <div class="font-semibold text-[var(--k-text-primary)] break-all">
+              {{ pendingRisk.att.filename }}
+            </div>
+            <p class="text-[12px] text-[var(--k-text-muted)] m-0 mt-1">
+              KBox detected potential risks in this attachment:
+            </p>
+          </div>
+        </div>
+        <ul class="m-0 pl-5 flex flex-col gap-1 text-[12px] text-[var(--k-text-secondary)]">
+          <li v-for="(reason, idx) in pendingRisk.risk.reasons" :key="idx">
+            {{ reason }}
+          </li>
+        </ul>
+        <p class="text-[12px] text-[var(--k-text-muted)] m-0">
+          Only save this file if you trust the sender.
+        </p>
+      </div>
+      <template #footer>
+        <KButton variant="primary" size="sm" @click="pendingRisk = null">
+          Cancel
+        </KButton>
+        <KButton variant="danger" size="sm" @click="onConfirmDangerousDownload">
+          Save anyway
+        </KButton>
+      </template>
+    </KModal>
   </main>
 </template>

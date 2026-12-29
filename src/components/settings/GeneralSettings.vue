@@ -141,6 +141,15 @@ const syncWindowStr = computed({
       <div class="h-px bg-[var(--k-border-subtle)]" />
 
       <KSettingRow
+        label="Start minimized to tray"
+        description="Launch KBox directly into the system tray without opening the main window."
+      >
+        <KSwitch v-model="uiStore.startMinimized" />
+      </KSettingRow>
+
+      <div class="h-px bg-[var(--k-border-subtle)]" />
+
+      <KSettingRow
         label="Run in background"
         description="Keep KBox running in the system tray when the window is closed."
       >

@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
 
 use kbox_core::imap::{
     fetch_attachment_bytes, fetch_message_body as core_fetch_message_body, imap_delete_messages,
@@ -11,7 +10,10 @@ use kbox_core::imap::{
 };
 use kbox_core::models::{FolderRole, MessageDetail, MessageSummary, SearchQuery};
 use kbox_core::sanitize::{SanitizedHtml, sanitize_email_html};
+use kbox_core::security::{AttachmentRisk, RiskLevel, inspect_attachment_bytes};
+use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::state::AppState;
 
@@ -295,25 +297,12 @@ fn sanitize_filename(raw: &str) -> String {
     }
 }
 
-fn unique_download_path(dir: &std::path::Path, filename: &str) -> PathBuf {
-    let candidate = dir.join(filename);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = std::path::Path::new(filename);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-    let ext = path.extension().and_then(|s| s.to_str());
-    for i in 1..1000 {
-        let name = match ext {
-            Some(e) => format!("{stem} ({i}).{e}"),
-            None => format!("{stem} ({i})"),
-        };
-        let next = dir.join(name);
-        if !next.exists() {
-            return next;
-        }
-    }
-    candidate
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadAttachmentResult {
+    /// `"saved"` | `"cancelled"` | `"danger_blocked"`
+    pub status: String,
+    pub saved_path: Option<String>,
+    pub risk: AttachmentRisk,
 }
 
 #[tauri::command]
@@ -322,7 +311,8 @@ pub async fn download_attachment(
     state: State<'_, AppState>,
     message_id: String,
     attachment_id: String,
-) -> Result<String, String> {
+    allow_dangerous: Option<bool>,
+) -> Result<DownloadAttachmentResult, String> {
     let attachment_index = attachment_id
         .rsplit(":att:")
         .next()
@@ -350,17 +340,47 @@ pub async fn download_attachment(
             .await
             .map_err(|e| e.to_string())?;
 
-    let download_dir = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().home_dir())
-        .map_err(|e| format!("failed to locate download directory: {e}"))?;
-    fs::create_dir_all(&download_dir).map_err(|e| e.to_string())?;
+    let risk = inspect_attachment_bytes(&filename, &bytes);
+    if risk.level != RiskLevel::Safe && !allow_dangerous.unwrap_or(false) {
+        return Ok(DownloadAttachmentResult {
+            status: "danger_blocked".to_string(),
+            saved_path: None,
+            risk,
+        });
+    }
+
     let safe_name = sanitize_filename(&filename);
-    let target = unique_download_path(&download_dir, &safe_name);
+    let default_dir = app.path().download_dir().ok();
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        let mut dialog = app_for_dialog.dialog().file().set_file_name(&safe_name);
+        if let Some(dir) = default_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(file_path) = picked else {
+        return Ok(DownloadAttachmentResult {
+            status: "cancelled".to_string(),
+            saved_path: None,
+            risk,
+        });
+    };
+
+    let target = file_path.into_path().map_err(|e| e.to_string())?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     fs::write(&target, &bytes).map_err(|e| e.to_string())?;
 
-    Ok(target.to_string_lossy().to_string())
+    Ok(DownloadAttachmentResult {
+        status: "saved".to_string(),
+        saved_path: Some(target.to_string_lossy().to_string()),
+        risk,
+    })
 }
 
 #[tauri::command]

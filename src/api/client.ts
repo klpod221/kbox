@@ -110,6 +110,19 @@ export interface EmailAddress {
   address: string;
 }
 
+export type RiskLevel = "safe" | "warning" | "danger";
+
+export interface AttachmentRisk {
+  level: RiskLevel;
+  reasons: string[];
+}
+
+export interface DownloadAttachmentResult {
+  status: "saved" | "cancelled" | "danger_blocked";
+  saved_path: string | null;
+  risk: AttachmentRisk;
+}
+
 export interface AttachmentMeta {
   id: string;
   message_id: string;
@@ -204,6 +217,7 @@ export interface AppSettings {
   notifications_enabled: boolean;
   conversation_view: boolean;
   launch_at_startup: boolean;
+  start_minimized: boolean;
   gmail_client_id: string;
   gmail_client_secret: string;
   outlook_client_id: string;
