@@ -34,6 +34,7 @@
 - [📦 Installation](#-installation)
 - [🚀 Development](#-development)
 - [🤝 Contributing](#-contributing)
+- [❗ Known Issues](#-known-issues)
 - [📝 License](#-license)
 - [👤 Author](#-author)
 - [🙏 Acknowledgments](#-acknowledgments)
@@ -143,6 +144,21 @@ Contributions are welcome! Please follow these guidelines:
 3. Commit your changes (`git commit -m 'Add amazing feature'`)
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
+
+## ❗ Known Issues
+
+- **Gmail OAuth2 restriction**: Google classifies the IMAP/SMTP scope (`https://mail.google.com/`) as a **Restricted scope**. Publishing a shared OAuth2 app for all users requires Google verification plus an annual **CASA Tier 2** security audit, so KBox does not bundle a public Gmail OAuth2 Client ID. You have two free ways to connect Gmail:
+  - **Option 1 — Google App Password (Recommended & fastest)**:
+    1. Turn on **2-Step Verification** in your [Google Account Security](https://myaccount.google.com/security) settings.
+    2. Open [App Passwords](https://myaccount.google.com/apppasswords), create a new password (e.g., `KBox`), and copy the 16-character code.
+    3. In KBox, click **`+`** → **Gmail** → switch to **App Password / IMAP**, enter your Gmail address and paste the App Password (without spaces), then click **Test Connection** → **Add Account**.
+  - **Option 2 — Bring Your Own Gmail OAuth2 Client ID**:
+    1. Create a free project in [Google Cloud Console](https://console.cloud.google.com/).
+    2. Go to **APIs & Services → OAuth consent screen**, choose **External**, keep the publishing status in **Testing** mode (free, up to 100 test users), and add your Gmail address under **Test users**.
+    3. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**, select **Desktop app**, and copy the generated **Client ID** (and **Client Secret** if required).
+    4. Paste them into KBox (**Settings → OAuth** or directly in **Add Account → Gmail → OAuth2**) and click **Sign in with Google**.
+- **Outlook / Microsoft 365 OAuth2**: You can register a free Public/Desktop app in [Microsoft Entra ID](https://entra.microsoft.com/) with redirect URI `http://127.0.0.1` and delegated permissions `IMAP.AccessAsUser.All` and `SMTP.Send`, then paste the Application (Client) ID into **Settings → OAuth**.
+- **macOS signing & notarization**: macOS builds are **not signed/notarized yet** due to Apple Developer Program fees (**99 USD/year**). You can build from source or clear the quarantine flag after installing: `xattr -rd com.apple.quarantine /Applications/KBox.app`.
 
 ## 📝 License
 
