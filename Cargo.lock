@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "kbox-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "kbox-core",
@@ -2260,7 +2260,7 @@ dependencies = [
 
 [[package]]
 name = "kbox-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -5743,7 +5743,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "yoke"
