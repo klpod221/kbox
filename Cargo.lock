@@ -2246,6 +2246,7 @@ dependencies = [
  "chrono",
  "kbox-core",
  "klpod221-core",
+ "notify-rust",
  "open",
  "serde",
  "serde_json",

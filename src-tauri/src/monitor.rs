@@ -13,6 +13,7 @@ use kbox_core::storage::MailStore;
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 
 use crate::state::AppState;
@@ -26,9 +27,61 @@ pub struct AccountSyncedEvent {
     pub messages_added: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct OpenMessageEvent {
+    pub account_id: Option<String>,
+    pub folder_id: Option<String>,
+    pub message_id: Option<String>,
+}
+
+/// Shows a native OS notification that opens/focuses KBox (and optionally navigates
+/// to a specific email) when clicked.
+pub fn show_clickable_notification(
+    app: &AppHandle,
+    title: String,
+    body: String,
+    open_event: OpenMessageEvent,
+) {
+    #[cfg(target_os = "linux")]
+    {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            let show_res = notify_rust::Notification::new()
+                .summary(&title)
+                .body(&body)
+                .appname("KBox")
+                .icon("com.klpod221.KBox")
+                .action("default", "Open Mail")
+                .show();
+            match show_res {
+                Ok(handle) => {
+                    handle.wait_for_action(|action| {
+                        if action == "default" {
+                            crate::show_main_window(&app_clone);
+                            let _ = app_clone.emit("kbox:open-message", open_event.clone());
+                        }
+                    });
+                }
+                Err(err) => {
+                    eprintln!("[kbox] failed to show OS notification: {err}");
+                }
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = open_event;
+        if let Err(err) = app.notification().builder().title(title).body(body).show() {
+            eprintln!("[kbox] failed to show OS notification: {err}");
+        }
+    }
+}
+
 /// Sends a native OS notification summarizing newly arrived unread messages.
 pub fn send_new_mail_notification(
     app: &AppHandle,
+    account_id: &str,
     account_email: &str,
     multi_account: bool,
     notices: &[NewMessageNotice],
@@ -84,9 +137,17 @@ pub fn send_new_mail_notification(
         )
     };
 
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[kbox] failed to show OS notification: {err}");
-    }
+    let newest = notices.last();
+    show_clickable_notification(
+        app,
+        title,
+        body,
+        OpenMessageEvent {
+            account_id: Some(account_id.to_string()),
+            folder_id: newest.map(|n| n.folder_id.clone()),
+            message_id: newest.map(|n| n.message_id.clone()),
+        },
+    );
 }
 
 /// Spawns the background mail monitor that tracks every connected account using
@@ -285,7 +346,13 @@ async fn run_account_watcher(app: AppHandle, account_id: String) {
                         },
                     );
                     if had_messages_before && !notices.is_empty() {
-                        send_new_mail_notification(&app, &account.email, multi_account, &notices);
+                        send_new_mail_notification(
+                            &app,
+                            &account.id,
+                            &account.email,
+                            multi_account,
+                            &notices,
+                        );
                     }
                 }
                 Err(err) => {
@@ -392,12 +459,16 @@ pub fn spawn_scheduler(app: AppHandle) {
                             kbox_core::imap::append_to_sent(&account, &secret, &remote_name, &raw)
                                 .await;
                     }
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("Scheduled email sent")
-                        .body(&email.subject)
-                        .show();
+                    show_clickable_notification(
+                        &app,
+                        "Scheduled email sent".to_string(),
+                        email.subject.clone(),
+                        OpenMessageEvent {
+                            account_id: Some(account.id.clone()),
+                            folder_id: None,
+                            message_id: None,
+                        },
+                    );
                     let _ = app.emit(
                         "kbox:account-synced",
                         AccountSyncedEvent {
@@ -426,12 +497,16 @@ pub fn spawn_scheduler(app: AppHandle) {
                         .map(|m| m.subject)
                         .unwrap_or_else(|| "(No subject)".to_string())
                 };
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("Snoozed email reminder")
-                    .body(subj)
-                    .show();
+                show_clickable_notification(
+                    &app,
+                    "Snoozed email reminder".to_string(),
+                    subj,
+                    OpenMessageEvent {
+                        account_id: Some(item.account_id.clone()),
+                        folder_id: None,
+                        message_id: Some(item.message_id.clone()),
+                    },
+                );
                 let _ = app.emit(
                     "kbox:account-synced",
                     AccountSyncedEvent {

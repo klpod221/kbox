@@ -34,6 +34,8 @@ pub fn format_imap_since_date(window_days: u32) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewMessageNotice {
+    pub message_id: String,
+    pub folder_id: String,
     pub from_name: String,
     pub from_addr: String,
     pub subject: String,
@@ -128,6 +130,8 @@ fn store_fetches(
                 added += 1;
                 if !is_read {
                     notices.push(NewMessageNotice {
+                        message_id: detail.id.clone(),
+                        folder_id: detail.folder_id.clone(),
                         from_name: detail.from_name,
                         from_addr: detail.from_addr,
                         subject: detail.subject,

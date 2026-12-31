@@ -4,7 +4,6 @@
 use klpod221_core::{UpdateInfo, check_github_latest};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::state::{AppState, VAULT_KEY_GMAIL_SECRET, VAULT_KEY_OUTLOOK_SECRET};
 
@@ -242,18 +241,23 @@ pub async fn check_for_updates() -> Result<UpdateInfo, String> {
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-        return Err("Only http:// and https:// URLs are allowed.".to_string());
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("https://")
+        && !lower.starts_with("http://")
+        && !lower.starts_with("mailto:")
+    {
+        return Err("Only http://, https://, and mailto: URLs are allowed.".to_string());
     }
     open::that(trimmed).map_err(|e| format!("failed to open URL: {e}"))
 }
 
 #[tauri::command]
 pub fn send_test_notification(app: AppHandle) -> Result<(), String> {
-    app.notification()
-        .builder()
-        .title("KBox")
-        .body("Desktop notifications are working.")
-        .show()
-        .map_err(|e| format!("notification error: {e}"))
+    crate::monitor::show_clickable_notification(
+        &app,
+        "KBox".to_string(),
+        "Desktop notifications are working.".to_string(),
+        crate::monitor::OpenMessageEvent::default(),
+    );
+    Ok(())
 }

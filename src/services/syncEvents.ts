@@ -19,6 +19,12 @@ interface AccountSyncedPayload {
   messages_added: number;
 }
 
+interface OpenMessagePayload {
+  account_id: string | null;
+  folder_id: string | null;
+  message_id: string | null;
+}
+
 export function installSyncEvents(): () => void {
   if (!isTauriRuntime()) {
     return () => {};
@@ -30,6 +36,7 @@ export function installSyncEvents(): () => void {
   let disposed = false;
   let unlistenProgress: UnlistenFn | null = null;
   let unlistenSynced: UnlistenFn | null = null;
+  let unlistenOpenMessage: UnlistenFn | null = null;
 
   void listen<SyncProgress>("kbox:sync-progress", (event) => {
     const p = event.payload;
@@ -57,9 +64,32 @@ export function installSyncEvents(): () => void {
     else unlistenSynced = fn;
   });
 
+  void listen<OpenMessagePayload>("kbox:open-message", async (event) => {
+    const { account_id, folder_id, message_id } = event.payload;
+    if (account_id && account_id !== accountsStore.activeAccountId) {
+      await accountsStore.selectAccount(account_id);
+    }
+    await accountsStore.refreshFolders();
+    if (folder_id) {
+      accountsStore.activeFolderId = folder_id;
+    }
+    uiStore.searchQuery = "";
+    uiStore.filterUnread = false;
+    uiStore.filterStarred = false;
+    uiStore.filterAttachments = false;
+    await mailStore.loadMessages();
+    if (message_id) {
+      await mailStore.selectMessage(message_id);
+    }
+  }).then((fn) => {
+    if (disposed) fn();
+    else unlistenOpenMessage = fn;
+  });
+
   return () => {
     disposed = true;
     unlistenProgress?.();
     unlistenSynced?.();
+    unlistenOpenMessage?.();
   };
 }

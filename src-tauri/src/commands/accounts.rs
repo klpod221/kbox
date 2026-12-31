@@ -448,6 +448,7 @@ pub async fn sync_account(
     if had_messages_before && !report.new_notices.is_empty() {
         crate::monitor::send_new_mail_notification(
             &app,
+            &account.id,
             &account.email,
             multi_account,
             &report.new_notices,

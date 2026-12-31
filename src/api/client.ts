@@ -80,7 +80,13 @@ export interface StartOAuthAccountInput {
 export interface SyncReport {
   folders_synced: number;
   messages_added: number;
-  new_notices: { from_name: string; from_addr: string; subject: string }[];
+  new_notices: {
+    message_id: string;
+    folder_id: string;
+    from_name: string;
+    from_addr: string;
+    subject: string;
+  }[];
 }
 
 export interface SyncOlderResult {

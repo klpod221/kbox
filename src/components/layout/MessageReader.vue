@@ -26,6 +26,7 @@ import {
 } from "lucide-vue-next";
 import { snoozeMessage } from "../../api/automation";
 import { downloadAttachment, sanitizeHtml } from "../../api/mail";
+import { openExternalUrl } from "../../api/settings";
 import type { AttachmentMeta, AttachmentRisk, SanitizedHtml } from "../../api/client";
 import { useViewport } from "../../composables/useViewport";
 import { useMailStore } from "../../stores/mail";
@@ -110,6 +111,34 @@ function onPrint() {
   } catch {
     window.print();
   }
+}
+
+const wiredIframeDocs = new WeakSet<Document>();
+
+function handleIframeLinkClick(event: MouseEvent) {
+  if (event.type === "auxclick" && event.button !== 1) return;
+  const target = event.target as Element | null;
+  const anchor = target?.closest?.("a[href], area[href]");
+  if (!anchor) return;
+  const href = (anchor.getAttribute("href") ?? "").trim();
+  if (!href || href.startsWith("#")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (/^(https?:|mailto:)/i.test(href)) {
+    void openExternalUrl(href).catch((err) => {
+      uiStore.showToast(err instanceof Error ? err.message : String(err), {
+        kind: "error",
+      });
+    });
+  }
+}
+
+function onIframeLoad() {
+  const doc = iframeRef.value?.contentDocument;
+  if (!doc || wiredIframeDocs.has(doc)) return;
+  wiredIframeDocs.add(doc);
+  doc.addEventListener("click", handleIframeLinkClick, true);
+  doc.addEventListener("auxclick", handleIframeLinkClick, true);
 }
 
 watch(
@@ -401,11 +430,12 @@ function formatBytes(bytes: number): string {
       <iframe
         v-else-if="sanitized"
         ref="iframeRef"
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-same-origin"
         :srcdoc="sanitized.html"
         class="w-full flex-1 min-h-0 border-0 bg-white transition-[filter]"
         :style="darkReader ? 'filter: invert(0.92) hue-rotate(180deg);' : undefined"
         title="Message content"
+        @load="onIframeLoad"
       />
       <div v-else class="flex-1 overflow-y-auto px-5 py-4 min-h-0">
         <pre
